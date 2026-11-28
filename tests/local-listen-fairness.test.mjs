@@ -31,6 +31,7 @@ function makeLocalBattle() {
   const speech = [];
   const feedback = [];
   const feedbackPlayers = [];
+  const opened = [];
   const boards = {
     1: { locked: false, setFeedback: value => { feedback.push(value); feedbackPlayers.push(1); } },
     2: { locked: false, setFeedback: value => { feedback.push(value); feedbackPlayers.push(2); } },
@@ -46,6 +47,7 @@ function makeLocalBattle() {
     document: { body: { classList } },
     $: key => elements[key],
     updatePlayerMeters: () => {},
+    noteQuestionOpen: player => opened.push(player),
     loadPlayerQuestion: () => {
       loaded++;
       boards[loaded % 2 === 1 ? 1 : 2].locked = false;
@@ -58,7 +60,7 @@ function makeLocalBattle() {
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
-  return { context, boards, classes, speech, feedback, feedbackPlayers, elements };
+  return { context, boards, classes, speech, feedback, feedbackPlayers, elements, opened };
 }
 
 async function settle() {
@@ -75,6 +77,7 @@ test("same-device listen battle masks both boards until audio finishes", async (
   assert.equal(local.boards[2].locked, true);
   assert.equal(local.classes.has("local-listen-cue-pending"), true);
   assert.equal(local.elements["btn-battle-listen"].disabled, true);
+  assert.deepEqual(local.opened, []);
   await settle();
   assert.equal(local.speech.length, 1);
   local.speech.shift()(true);
@@ -83,6 +86,7 @@ test("same-device listen battle masks both boards until audio finishes", async (
   assert.equal(local.boards[2].locked, false);
   assert.equal(local.classes.has("local-listen-cue-pending"), false);
   assert.equal(local.elements["btn-battle-listen"].disabled, false);
+  assert.deepEqual(local.opened, [1, 2]);
 });
 
 test("failed audio never softlocks and an older cue never unlocks the next one", async () => {
@@ -110,6 +114,10 @@ test("failed audio never softlocks and an older cue never unlocks the next one",
 test("local battle submit and manual replay refuse input while cue is pending", () => {
   assert.match(source, /function battleSubmit\(player\) \{\s*if \(!battleOpen \|\| hp\[player\] <= 0 \|\| \(isListenBattle\(\) && localListenCuePending\)\) return;/);
   assert.match(source, /if \(!battleOpen \|\| !isListenBattle\(\) \|\| listenRoundClaimed \|\| localListenCuePending\) return;/);
+  const replayStart = source.indexOf('bindTap($("btn-battle-listen")');
+  const replay = source.slice(replayStart, source.indexOf("\n});", replayStart));
+  assert.match(replay, /if \(q\) speakQuestionAudio\(q\)/);
+  assert.doesNotMatch(replay, /playLocalListenCue\(/);
   assert.match(source, /const noDistractors = !isListenBattle\(\) && !battleOpts\.distractors;/,
     "聽音模式即使房主關閉干擾字，也不可只顯示唯一答案字池");
 });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { setImmediate as nextTick } from "node:timers/promises";
 import {
-  createRoomState, joinRoom, setConnected, setReady, applySubmit,
+  createRoomState, joinRoom, setConnected, setReady, applySubmit, applySkill,
 } from "../worker/src/room-core.mjs";
 
 const client = fs.readFileSync(new URL("../game-online.js", import.meta.url), "utf8");
@@ -43,7 +43,45 @@ test("server listen COMBO boosts charge once, not charge and attack damage again
   assert.equal(room.battle.fighters[1].hp, before - 70 - 76);
 });
 
-test("actual online cue functions keep board hidden through the entire audio", async () => {
+test("alternating listening winners can spend combo to steal one special gauge pip", () => {
+  const room = playingListenRoom();
+  const [opponent, rin] = room.battle.fighters;
+  for (const seat of [1, 0, 1]) {
+    const q = room.deck[room.battle.sharedQi];
+    assert.equal(applySubmit(room, seat, { questionId: q.id, answer: q.answer }, room.battle.listenCue.answerAt).correct, true);
+  }
+  const opens = room.battle.listenCue.answerAt;
+  assert.equal(applySkill(room, 1, "unique", opens - 1).error, "ROUND_NOT_STARTED");
+  assert.equal(rin.combo, 2);
+  assert.equal(applySkill(room, 1, "unique", opens).ok, true);
+  assert.deepEqual([rin.combo, rin.gauge, opponent.gauge, rin.charge], [0, 3, 0, 0]);
+  rin.combo = 2;
+  assert.equal(applySkill(room, 1, "unique", opens + 1).ok, false);
+  opponent.gauge = 2;
+  rin.gauge = 8;
+  assert.equal(applySkill(room, 1, "unique", opens + 2).ok, false);
+  assert.deepEqual([rin.combo, rin.gauge, opponent.gauge], [2, 8, 2]);
+});
+
+test("alternating short listening answers outdamage repeated healing", () => {
+  const room = playingListenRoom();
+  let heals = 0;
+  for (let turn = 0; turn < 300 && room.phase === "playing"; turn++) {
+    const seat = turn % 2;
+    const opens = room.battle.listenCue.answerAt;
+    const heal = applySkill(room, seat, "heal", opens);
+    if (heal.ok) {
+      assert.ok(heal.event.amount > 0 && heal.event.amount <= 120);
+      heals++;
+    }
+    const q = room.deck[turn % room.deck.length];
+    assert.equal(applySubmit(room, seat, { questionId: q.id, answer: q.answer }, opens + 450).correct, true);
+  }
+  assert.ok(heals > 0);
+  assert.equal(room.phase, "complete");
+});
+
+test("actual online cue functions keep board hidden through the entire audio and server start", async () => {
   const start = client.indexOf("  function clearListenCueGate()");
   const end = client.indexOf("  function updateOpponentStatus()", start);
   assert.ok(start > 0 && end > start);
@@ -68,10 +106,14 @@ test("actual online cue functions keep board hidden through the entire audio", a
   const context = {
     room: {
       config: { mode: "listen", distractors: false },
-      battle: { listenCue: { seq: 1, questionId: "neko", playAt: 3000 } },
+      battle: { listenCue: { seq: 1, questionId: "neko", playAt: 3000, answerAt: 5000 } },
       currentQuestionId: "neko", serverNow: 1000,
     },
     active: true,
+    roomReceivedAt: 0,
+    battleEpoch: 1,
+    performance: { now: () => 0 },
+    updateSkillUi: () => {},
     lastListenCueSeq: 0,
     listenCueGateTimer: 0,
     localQuestionId: "",
@@ -106,6 +148,9 @@ test("actual online cue functions keep board hidden through the entire audio", a
   assert.equal(board.locked, true, "scheduled start time is not audio completion");
   releases.shift()(true);
   await nextTick();
+  assert.equal(board.locked, true, "a fast playback rate cannot reveal the pool before the common start");
+  assert.equal([...timers.values()].at(-1).delay, 4000);
+  [...timers.values()].at(-1).callback();
   assert.equal(board.locked, false);
   assert.equal(classes.has("listen-cue-pending"), false);
 

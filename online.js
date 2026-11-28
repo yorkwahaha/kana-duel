@@ -46,6 +46,7 @@ window.KanaBattleOnlineClient = (() => {
     NO_CHARGE: "目前沒有可發動的蓄力。",
     HP_FULL: "目前體力已滿。",
     NO_TARGET_CHARGE: "對手目前沒有可奪取的蓄力。",
+    CANNOT_STEAL_GAUGE: "對手需有大招槽，且自己的槽未滿。",
     NO_TARGET_COMBO: "對手目前沒有可削減的 COMBO。",
     QUESTION_ALREADY_DISRUPTED: "這題已經干擾過，不能重複使用墨鎖。",
     BOOST_ALREADY_READY: "連鳴已待機。",

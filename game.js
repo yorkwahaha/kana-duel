@@ -1,6 +1,6 @@
 /* global $, ALL_QUESTIONS, ATTACK_BOOST_MULT, BLOCK_COMBO_COST */
 /* global BLOCK_DAMAGE_MULT, CHARACTERS */
-/* global DRAG_TAP_SLOP, DRAG_THRESHOLD, GAUGE_HITS_TO_FULL, HEAL_AMOUNT, HEAL_COMBO_COST */
+/* global DRAG_TAP_SLOP, DRAG_THRESHOLD, GAUGE_HITS_TO_FULL, healAmount, HEAL_COMBO_COST */
 /* global DODGE_MAX_CHANCE, DODGE_START_CHANCE, DODGE_STEP_CHANCE, MAX_ATTACK_SEGMENTS, MAX_HP, MISS_SELF_DMG_PER_WRONG, MISTAKE_GUARD_DAMAGE_MULT, PRACTICE_ROUND_SIZE */
 /* global REFLECT_DAMAGE_RATIO, REGEN_HP_PER_TICK, REGEN_TICK_MS, REGEN_TICKS, SPECIAL_MULT, STEAL_CHARGE_MIN, STEAL_CHARGE_RATIO */
 /* global TYPE_LABEL, audioCtx, battleOpts, buildBattleDeck, buildPool, categoryLabelOf, clearBattleFx */
@@ -174,9 +174,7 @@ function activateBoardSource(info, focusPlacedSlot) {
   if (info.from === "pool") {
     const idx = board.place(info.poolId);
     if (focusPlacedSlot && idx >= 0) {
-      requestAnimationFrame(() => {
-        $(board.slotsId)?.querySelector('[data-index="' + idx + '"]')?.focus();
-      });
+      $(board.slotsId)?.querySelector('[data-index="' + idx + '"]')?.focus();
     }
     return;
   }
@@ -1245,11 +1243,15 @@ function updatePlayerMeters(player) {
   if (f) f.classList.toggle("active-turn", ready);
   updateEffectStatus(player);
   updateSkillUi(player);
+  if (gameMode === "battle") updateSkillUi(player === 1 ? 2 : 1);
 }
 function nowMs() { return performance.now(); }
 /** 倒下或同機聽音播放中：禁止攻擊與技能 */
 function battleActionBlocked(player) {
-  return !battleOpen || hp[player] <= 0 || (isListenBattle() && localListenCuePending);
+  if (!battleOpen || hp[player] <= 0) return true;
+  if (!isListenBattle()) return false;
+  if (gameMode === "online") return document.body.classList.contains("listen-cue-pending");
+  return localListenCuePending || listenRoundClaimed;
 }
 function isBlocking(player) { return !!blockReady[player]; }
 function spendCombo(player, cost) {
@@ -1277,6 +1279,7 @@ function updateSkillUi(player) {
   const btnHeal = $("btn-skill-heal-" + player);
   if (btnHeal) {
     const full = hp[player] >= MAX_HP;
+    btnHeal.title = "耗 " + HEAL_COMBO_COST + " COMBO · 回復 " + healAmount() + " HP";
     btnHeal.disabled = battleActionBlocked(player) || full || (combo[player] || 0) < HEAL_COMBO_COST;
   }
   const ch = charOf(player);
@@ -1293,7 +1296,8 @@ function updateSkillUi(player) {
     if (act?.id === "ink_seal") {
       can = can && !boards[foe]?.locked && inkDisruptedQuestion[foe] !== currentQuestionKey(foe);
     } else if (act?.id === "ember_steal") {
-      can = can && (charge[foe] || 0) > 0;
+      can = can && (isListenBattle()
+        ? gaugeHits[foe] > 0 && gaugeHits[player] < GAUGE_HITS_TO_FULL : charge[foe] > 0);
     } else if (act?.id === "frost_reflect") {
       can = can && !reflectReady[player];
     } else if (act?.id === "thunder_amp") {
@@ -1355,7 +1359,7 @@ function battleActivateHeal(player) {
     return;
   }
   const before = hp[player];
-  hp[player] = Math.min(MAX_HP, hp[player] + HEAL_AMOUNT);
+  hp[player] = Math.min(MAX_HP, hp[player] + healAmount());
   const gained = hp[player] - before;
   playSfx("fanfare", 0.28);
   showCombo("+" + gained + " HP", "sm");
@@ -1400,6 +1404,20 @@ function battleActivateUnique(player) {
     return;
   }
   if (act.id === "ember_steal") {
+    if (isListenBattle()) {
+      if (gaugeHits[foe] <= 0 || gaugeHits[player] >= GAUGE_HITS_TO_FULL) {
+        boards[player]?.setFeedback("對手需有大招槽，且自己的槽未滿。", "bad");
+        return;
+      }
+      if (!spendOrWarn()) return;
+      gaugeHits[foe] -= 1;
+      gaugeHits[player] += 1;
+      playSfx("skillpop", 0.45);
+      showEffectForBoth(player, "奪焰 · 大招槽 +1", "大招槽 −1", "bad");
+      updatePlayerMeters(player);
+      updatePlayerMeters(foe);
+      return;
+    }
     const avail = charge[foe] || 0;
     if (avail <= 0) {
       boards[player]?.setFeedback("對手沒有蓄力", "bad");
@@ -2010,7 +2028,7 @@ function loadPlayerQuestion(player, extraDistractors = 0, trackOpen = true) {
     // 蒼的墨鎖即使在「無干擾」規則下仍會額外加入 3 字，總池維持 12 格上限。
     distractorDelta: extraDistractors,
   });
-  if (trackOpen) noteQuestionOpen(player);
+  if (trackOpen && !isListenBattle()) noteQuestionOpen(player);
   updatePlayerMeters(player);
 }
 
@@ -2023,6 +2041,7 @@ function setLocalListenCuePending(pending) {
     if (!board) continue;
     board.locked = localListenCuePending;
     $("board" + player)?.classList.toggle("locked", localListenCuePending);
+    if (!pending) noteQuestionOpen(player);
     updatePlayerMeters(player);
   }
   const replay = $("btn-battle-listen");
@@ -2084,9 +2103,6 @@ async function resolveListenRoundWin(player) {
   }
   await wait(350);
   if (!battleOpen || roundEpoch !== battleEpoch) return;
-
-  combo[foe] = 0;
-  updatePlayerMeters(foe);
 
   if (charge[player] > 0) {
     const { dmg, hits, special: isSpecial } = projectedAttackDamage(player);
@@ -2246,7 +2262,7 @@ async function applyAttack(player, dmg, isSpecial, hitCount, comboCount) {
   }
 
   const willReflect = !!reflectReady[foe];
-  const hpBeforeAttack = hp[foe];
+  let actualDamage = 0;
   const resolvedDamage = guarded ? Math.max(1, Math.round(dmg * BLOCK_DAMAGE_MULT)) : dmg;
   const parts = splitComboDamage(resolvedDamage, hits);
   setFighterPose(foe, "hit");
@@ -2263,7 +2279,9 @@ async function applyAttack(player, dmg, isSpecial, hitCount, comboCount) {
     }
     const tier = hitNo >= 5 ? "lg" : hitNo >= 3 ? "md" : "sm";
     showCombo("HIT " + hitNo, tier);
-    hp[foe] = Math.max(0, hp[foe] - partDmg);
+    const dealt = Math.min(hp[foe], partDmg);
+    actualDamage += dealt;
+    hp[foe] -= dealt;
     updateHpUi();
     updatePlayerMeters(foe);
     showDmgFloat(foe, partDmg, hitNo);
@@ -2307,7 +2325,6 @@ async function applyAttack(player, dmg, isSpecial, hitCount, comboCount) {
   let lethalReflect = false;
   if (willReflect && hp[player] > 0) {
     reflectReady[foe] = false;
-    const actualDamage = Math.max(0, hpBeforeAttack - hp[foe]);
     const reflectedDamage = Math.round(actualDamage * REFLECT_DAMAGE_RATIO);
     if (reflectedDamage > 0) {
       hp[player] = Math.max(0, hp[player] - reflectedDamage);
@@ -2614,7 +2631,7 @@ bindTap($("btn-battle-listen"), () => {
   }
   if (!battleOpen || !isListenBattle() || listenRoundClaimed || localListenCuePending) return;
   const q = playerQ(1);
-  if (q) playLocalListenCue(q);
+  if (q) speakQuestionAudio(q);
 });
 document.querySelectorAll(".btn-again-home").forEach((btn) => {
   bindTap(btn, () => {

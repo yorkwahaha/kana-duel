@@ -18,7 +18,7 @@ const CHARACTERS = [
     castVideo: "assets/anim/rin-cast.mp4",
     voiceHit: "assets/voice/rin/hit.mp3",
     voiceDefeat: "assets/voice/rin/defeat.mp3",
-    active: { id: "ember_steal", label: "奪焰", desc: "耗 2 COMBO · 偷對手蓄力約 1/5（至少 40）", cost: 2 },
+    active: { id: "ember_steal", label: "奪焰", desc: "耗 2 COMBO · 競速奪取對手蓄力約 1/5（至少 40），聽力搶答奪取 1 格大招槽", cost: 2 },
   },
   {
     id: "ya", name: "霜鈴・夜", title: "霜鈴", skill: "千鈴凍結",
@@ -141,7 +141,6 @@ const DRAG_TAP_SLOP = 16;
 const BLOCK_COMBO_COST = 3;
 const BLOCK_DAMAGE_MULT = 0.2;
 const HEAL_COMBO_COST = 2;
-const HEAL_AMOUNT = 200;
 const STEAL_CHARGE_MIN = 40;
 const STEAL_CHARGE_RATIO = 0.2;
 const ATTACK_BOOST_MULT = 1.2;
@@ -354,6 +353,7 @@ function buildPool(seq, distractorDelta = 0, opts = {}) {
 
 let battleOpts = { mode: "race", distractors: true, maxLen: 0, script: "all", category: "all" };
 function isListenBattle() { return battleOpts.mode === "listen"; }
+function healAmount() { return isListenBattle() ? 120 : 200; }
 function isChineseRaceBattle() { return battleOpts.mode === "zh-race"; }
 function battleModeLabel(mode) {
   if (mode === "listen") return "聽力搶答";

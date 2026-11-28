@@ -17,6 +17,7 @@
   if (!client) return;
 
   let room = null;
+  let roomReceivedAt = 0;
   let active = false;
   let lastEventId = 0;
   // 伺服器已扣、畫面尚未播出的傷害；血條先停在舊值，隨動畫逐擊扣到伺服器值
@@ -258,19 +259,34 @@
     if (!question) return;
     lastListenCueSeq = cue.seq;
     clearListenCueGate();
-    const delayMs = Math.max(0, Number(cue.playAt) - Number(room.serverNow || Date.now()));
+    const now = performance.now();
+    const serverNow = room.serverNow ? room.serverNow + (now - roomReceivedAt) : Date.now();
+    const delayMs = Math.max(0, cue.playAt - serverNow);
+    const opensAt = now + Math.max(0, (cue.answerAt || 0) - serverNow);
     const gatedSeq = cue.seq;
+    const epoch = battleEpoch;
     document.body.classList.add("listen-cue-pending");
     boards[1].locked = true;
     $("board1")?.classList.add("locked");
-    const finish = (played) => {
-      if (!active || room?.config?.mode !== "listen" || room?.battle?.listenCue?.seq !== gatedSeq) return;
+    updateSkillUi(1);
+    const isCurrent = () => active && battleEpoch === epoch && room?.battle?.listenCue?.seq === gatedSeq;
+    const unlock = (played) => {
+      if (!isCurrent()) return;
       clearListenCueGate();
       boards[1].locked = false;
       $("board1")?.classList.remove("locked");
+      updateSkillUi(1);
       if (!played) boards[1]?.setFeedback("語音未能播放，請按「再聽」重試。", "bad");
     };
-    // 不可僅憑預定播音時間開放字盤，必須等音訊完成；播放卡住有安全超時。
+    let settled = false;
+    const finish = (played) => {
+      if (settled || !isCurrent()) return;
+      settled = true;
+      clearTimeout(listenCueGateTimer);
+      const remaining = opensAt - performance.now();
+      if (remaining > 0) listenCueGateTimer = setTimeout(() => unlock(played), remaining);
+      else unlock(played);
+    };
     listenCueGateTimer = setTimeout(() => finish(false), delayMs + 35000);
     prepareQuestionAudio(question).catch(() => {});
     Promise.resolve().then(() => scheduleQuestionAudio(question, { delayMs }))
@@ -367,7 +383,7 @@
     if ($("rule-chip")) $("rule-chip").textContent = `${battleModeLabel(room.config.mode)} · ${categoryLabelOf(room.config.category)}`;
     showScreen("battle");
     syncBattleState();
-    battleStartedAt = performance.now() - Math.max(0, Number(room.serverNow) - Number(room.battle.startedAt));
+    battleStartedAt = roomReceivedAt - Math.max(0, Number(room.serverNow) - Number(room.battle.startedAt));
     tickBattleClock();
     startBattleBgm().catch(() => {});
   }
@@ -615,7 +631,8 @@
       } else if (event.active === "disrupt") {
         mineText = "墨鎖成功"; foeText = "已選字清空 · +3 干擾";
       } else if (event.active === "steal") {
-        mineText = "奪焰 +" + event.amount + " 蓄力"; foeText = "蓄力 −" + event.amount;
+        const resource = event.resource === "gauge" ? "大招槽" : "蓄力";
+        mineText = "奪焰 · " + resource + " +" + event.amount; foeText = resource + " −" + event.amount;
       } else if (event.active === "reflect") {
         mineText = "霜返 50% 待機"; foeText = "P" + player + " 反彈 50% 待機";
       } else if (event.active === "boost") {
@@ -720,6 +737,7 @@
     hasReceivedRoomSnapshot = true;
     const priorPhase = room?.phase;
     room = nextRoom;
+    roomReceivedAt = performance.now();
     setError("");
     if (room.phase === "playing") {
       if (!active && !battleIntroPending) {

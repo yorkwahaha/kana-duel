@@ -140,7 +140,6 @@ test("listen-round streaks survive automatic attacks and stale attacks are rejec
     game.indexOf("function enqueueAttack"),
     game.indexOf("function applySelfMissDamage"),
   );
-  assert.match(listenResolver, /combo\[foe\] = 0/);
   assert.doesNotMatch(listenResolver, /combo\[player\] = 0;\s*if \(isSpecial\)/);
   assert.match(attackQueue, /queuedEpoch !== battleEpoch/);
   assert.match(attackQueue, /actionEpoch !== battleEpoch/);

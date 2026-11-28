@@ -59,10 +59,71 @@ test("霜返 text only appears when reflect is the lethal blow", async () => {
   assert.deepEqual(outcome.defeat, { loser: 1, winner: 2, summary: "反彈決勝" });
 });
 
+test("reflect counts damage from this attack even when HP changes between hits", async () => {
+  for (const otherChange of [50, -50]) {
+    let applied = false;
+    const { context } = attackHarness({ hp: { 1: 200, 2: 200 }, onWait(ctx) {
+      if (!applied) ctx.hp[2] += otherChange;
+      applied = true;
+    } });
+    context.reflectReady[2] = true;
+    await context.applyAttack(1, 100, false, 2, 2);
+    assert.equal(context.hp[1], 150);
+    assert.equal(context.hp[2], 100 + otherChange);
+  }
+});
+
+test("losing a local listening race retains previously earned skill resources", async () => {
+  const context = functions(["resolveListenRoundWin"], {
+    battleOpen: true, battleEpoch: 1, combo: { 1: 2, 2: 1 }, charge: { 1: 70 }, attackBoost: {},
+    boards: { 2: { setFeedback: noop } }, playerQ: () => null, sharedQi: 0, wait: async () => {},
+    lockBoardForListen: noop, projectedAttackDamage: () => ({ dmg: 70, hits: 2, special: false }),
+    updatePlayerMeters: noop, applyAttack: async () => {}, MAX_ATTACK_SEGMENTS: 8, loadSharedListenRound: noop,
+  });
+  await context.resolveListenRoundWin(1);
+  assert.equal(context.combo[2], 1);
+  assert.equal(context.sharedQi, 1);
+});
+
+test("local listening steal moves one gauge pip, bounded by both meters", () => {
+  const context = functions(["battleActivateUnique", "spendCombo"], {
+    battleActionBlocked: () => false, charOf: () => ({ active: { id: "ember_steal", cost: 2 } }),
+    isListenBattle: () => true, combo: { 1: 6 }, charge: { 1: 0, 2: 0 }, gaugeHits: { 1: 7, 2: 2 },
+    GAUGE_HITS_TO_FULL: 8, boards: { 1: { setFeedback: noop }, 2: { setFeedback: noop } },
+    playSfx: noop, showCombo: noop, showEffectForBoth: noop, updatePlayerMeters: noop,
+  });
+  context.battleActivateUnique(1);
+  assert.deepEqual(context.gaugeHits, { 1: 8, 2: 1 });
+  context.battleActivateUnique(1);
+  assert.equal(context.combo[1], 4);
+  context.gaugeHits[1] = 0;
+  context.gaugeHits[2] = 0;
+  context.battleActivateUnique(1);
+  assert.equal(context.combo[1], 4);
+});
+
+test("local heal restores the advertised mode amount and caps at full HP", () => {
+  for (const [mode, recovery] of [["listen", 120], ["zh-race", 200], ["race", 200]]) {
+    const context = functions(["battleActivateHeal", "spendCombo"], {
+      hp: { 1: 2000 }, MAX_HP: 2400, combo: { 1: 4 }, HEAL_COMBO_COST: 2,
+      battleActionBlocked: () => false, boards: { 1: { setFeedback: noop } },
+      updateHpUi: noop, updatePlayerMeters: noop, playSfx: noop, showCombo: noop, showEffectForBoth: noop,
+      document: { getElementById: () => null }, window: {}, setTimeout,
+    });
+    vm.runInContext(read("game-content.js") + '\nbattleOpts.mode = ' + JSON.stringify(mode), context);
+    context.battleActivateHeal(1);
+    assert.equal(context.hp[1], 2000 + recovery);
+    context.hp[1] = 2350;
+    context.battleActivateHeal(1);
+    assert.equal(context.hp[1], 2400);
+    assert.equal(context.combo[1], 0);
+  }
+});
+
 test("dead players and pending local listen cues block attack and every skill", () => {
   const feedback = [];
   const context = functions(["battleActionBlocked", "battleFireAttack", "battleActivateBlock", "battleActivateHeal", "battleActivateUnique"], {
-    battleOpen: true, localListenCuePending: false, isListenBattle: () => false, hp: { 1: 0, 2: 100 }, charge: { 1: 5, 2: 5 },
+    battleOpen: true, gameMode: "battle", localListenCuePending: false, isListenBattle: () => false, hp: { 1: 0, 2: 100 }, charge: { 1: 5, 2: 5 },
     combo: { 1: 9, 2: 9 }, dodgeChance: {}, MAX_HP: 2400, HEAL_COMBO_COST: 1, HEAL_AMOUNT: 25, BLOCK_COMBO_COST: 1,
     boards: { 1: { setFeedback: (t) => feedback.push(t) }, 2: { setFeedback: noop } },
     isBlocking: () => false, spendCombo: () => { throw new Error("must not spend"); }, charOf: () => ({ active: { id: "x" } }),
@@ -91,6 +152,17 @@ test("a far drag that misses every slot cancels instead of filling the next slot
   assert.deepEqual(placed, []);
   start(6); context.endDrag({ pointerId: 1, clientX: 6, clientY: 0 });
   assert.deepEqual(placed, ["p"]);
+});
+
+test("placing a tile moves keyboard focus before the next input", () => {
+  const focus = [];
+  const context = functions(["activateBoardSource"], {
+    boards: { 1: { slotsId: "slots1", place: () => 0 } },
+    $: () => ({ querySelector: () => ({ focus: () => focus.push("slot") }) }),
+    requestAnimationFrame: () => {},
+  });
+  context.activateBoardSource({ boardId: 1, from: "pool", poolId: "a" }, true);
+  assert.deepEqual(focus, ["slot"]);
 });
 
 test("character carousel only captures the pointer once a swipe is confirmed", () => {
@@ -130,7 +202,7 @@ test("local listen cue unlocks with a retry hint when audio never settles", asyn
   const boards = { 1: { setFeedback: (t) => feedback.push(t) }, 2: { setFeedback: (t) => feedback.push(t) } };
   const context = vm.createContext({
     localListenCuePending: false, localListenCueToken: 0, battleOpen: true, battleEpoch: 1, boards,
-    document: { body: { classList: { toggle: noop } } }, $: () => null, updatePlayerMeters: noop,
+    document: { body: { classList: { toggle: noop } } }, $: () => null, updatePlayerMeters: noop, noteQuestionOpen: noop,
     speakQuestionAudio: () => new Promise(() => {}), Promise,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: noop,
   });

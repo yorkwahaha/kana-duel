@@ -30,6 +30,7 @@ const CHARACTER_RULES = {
   yo: { active: "regen", cost: 2 },
 };
 const SPECIAL_MULT = 1.5;
+const GAUGE_HITS_TO_FULL = 8;
 const ATTACK_BOOST_MULT = 1.2;
 const REFLECT_RATIO = 0.5;
 const REGEN_TICK_MS = 3000;
@@ -451,7 +452,7 @@ function performAttack(room, seat, now, automatic = false, questionId = "", rand
   const foeSeat = seat === 0 ? 1 : 0;
   const foe = room.battle.fighters[foeSeat];
   if (fighter.charge <= 0) return { ok: false, error: "NO_CHARGE" };
-  const special = fighter.gauge >= 8;
+  const special = fighter.gauge >= GAUGE_HITS_TO_FULL;
   if (special && room.battle.firstSpecialSeat == null) room.battle.firstSpecialSeat = seat;
   let damage = fighter.charge;
   if (special) damage = Math.round(damage * SPECIAL_MULT);
@@ -575,6 +576,9 @@ export function applySkill(room, seat, skill, now = Date.now(), random = Math.ra
   const playable = ensurePlayable(room, seat);
   if (!playable.ok) return playable;
   settleTimedEffects(room, now);
+  if (room.config.mode === "listen" && now < Number(room.battle.listenCue?.answerAt || 0)) {
+    return { ok: false, error: "ROUND_NOT_STARTED" };
+  }
   const fighter = room.battle.fighters[seat];
   const foeSeat = seat === 0 ? 1 : 0;
   const foe = room.battle.fighters[foeSeat];
@@ -594,7 +598,8 @@ export function applySkill(room, seat, skill, now = Date.now(), random = Math.ra
     if (fighter.hp >= MAX_HP) return { ok: false, error: "HP_FULL" };
     if (!spend(2)) return { ok: false, error: "NOT_ENOUGH_COMBO" };
     const before = fighter.hp;
-    fighter.hp = Math.min(MAX_HP, fighter.hp + 200);
+    const amount = room.config.mode === "listen" ? 120 : 200;
+    fighter.hp = Math.min(MAX_HP, fighter.hp + amount);
     event = { ...event, effect: "heal", amount: fighter.hp - before };
   } else if (skill === "unique") {
     const rules = rulesFor(room, seat);
@@ -608,6 +613,12 @@ export function applySkill(room, seat, skill, now = Date.now(), random = Math.ra
       foe.boardDisruptSeq += 1;
       foe.boardDisruptQuestionId = questionAt(room, foeSeat)?.id || "";
       event = { ...event, active, foeSeat, questionId: foe.boardDisruptQuestionId, extraDistractors: 3 };
+    } else if (active === "steal" && room.config.mode === "listen") {
+      if (foe.gauge <= 0 || fighter.gauge >= GAUGE_HITS_TO_FULL) return { ok: false, error: "CANNOT_STEAL_GAUGE" };
+      if (!spend(cost)) return { ok: false, error: "NOT_ENOUGH_COMBO" };
+      foe.gauge -= 1;
+      fighter.gauge += 1;
+      event = { ...event, active, foeSeat, amount: 1, resource: "gauge" };
     } else if (active === "steal") {
       if (foe.charge <= 0) return { ok: false, error: "NO_TARGET_CHARGE" };
       if (!spend(cost)) return { ok: false, error: "NOT_ENOUGH_COMBO" };
