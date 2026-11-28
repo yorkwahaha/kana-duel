@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ROOM_TTL_MS,
+  acceptsCommandVersion,
   applyAttack,
   applySkip,
   applySkill,
@@ -54,7 +55,7 @@ test("rejected lobby updates do not mutate authoritative state", () => {
   assert.equal(room.players[1].ready, false);
 });
 
-function createPlayingRoom(mode = "race") {
+function createConnectedRoom(mode = "race") {
   const room = createRoomState({
     roomCode: "AB2C3D",
     hostName: "Host",
@@ -71,10 +72,35 @@ function createPlayingRoom(mode = "race") {
   assert.equal(joinRoom(room, { name: "Guest", token: "guest-token", now: 1010 }).ok, true);
   setConnected(room, 0, true, 1020);
   setConnected(room, 1, true, 1030);
+  return room;
+}
+
+function createPlayingRoom(mode = "race") {
+  const room = createConnectedRoom(mode);
   assert.equal(setReady(room, 0, { ready: true, characterId: "ao" }, 1040).started, false);
   assert.equal(setReady(room, 1, { ready: true, characterId: "rin" }, 1050).started, true);
   return room;
 }
+
+test("simultaneous ready confirmations start the match only against the same lobby settings", () => {
+  for (const first of [0, 1]) {
+    const room = createConnectedRoom();
+    const version = room.version;
+    const ready = { type: "ready", ready: true, version };
+    assert.ok(acceptsCommandVersion(room, first, ready));
+    assert.equal(setReady(room, first, ready).started, false);
+    assert.ok(acceptsCommandVersion(room, 1 - first, ready));
+    assert.equal(acceptsCommandVersion(room, first, ready), false);
+    assert.equal(acceptsCommandVersion(room, 1 - first, { type: "configure", version }), false);
+    assert.equal(setReady(room, 1 - first, ready).started, true);
+    assert.equal(acceptsCommandVersion(room, 1 - first, ready), false);
+  }
+  const room = createConnectedRoom();
+  setReady(room, 0, { ready: true });
+  const version = room.version;
+  assert.ok(configureRoom(room, 0, { category: "animals", mode: "listen" }, room.deck).ok);
+  assert.equal(acceptsCommandVersion(room, 1, { type: "ready", version }), false);
+});
 
 test("online rooms require the complete configured question set and ignore host-supplied answers", () => {
   assert.equal(sanitizeConfig({ category: "loanword" }).category, "loanword");

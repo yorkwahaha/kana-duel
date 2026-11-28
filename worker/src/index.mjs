@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { allowSocketMessage, originAllowed, rateLimitAllowed, readJson } from "./http-policy.mjs";
 import {
   ROOM_TTL_MS,
+  acceptsCommandVersion,
   applyAttack,
   applySkill,
   applySkip,
@@ -193,7 +194,7 @@ export class RoomObject extends DurableObject {
       this.send(ws, { type: "state", room: publicRoomState(this.room, seat) });
       return;
     }
-    if (command.version !== this.room.version) {
+    if (!acceptsCommandVersion(this.room, seat, command)) {
       this.send(ws, { type: "error", code: "STALE_STATE", room: publicRoomState(this.room, seat) });
       return;
     }

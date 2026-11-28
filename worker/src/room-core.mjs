@@ -300,6 +300,13 @@ export function configureRoom(room, seat, config, deck, now = Date.now()) {
   return { ok: true };
 }
 
+export function acceptsCommandVersion(room, seat, command) {
+  if (command.version === room.version) return true;
+  // Both seats may confirm the same lobby snapshot before either receives the other's confirmation.
+  return command.type === "ready" && room.phase === "lobby" && command.version === room.version - 1
+    && room.players[1 - seat]?.lastReadyVersion === room.version;
+}
+
 export function setReady(room, seat, { ready = true, characterId }, now = Date.now()) {
   if (!room) return { ok: false, error: "ROOM_NOT_FOUND" };
   if (room.phase === "complete") resetLobby(room);
@@ -313,6 +320,7 @@ export function setReady(room, seat, { ready = true, characterId }, now = Date.n
   player.characterId = nextCharacterId;
   player.ready = ready !== false;
   bump(room, now);
+  player.lastReadyVersion = room.version;
   if (room.players.every((entry) => entry?.connected && entry.ready)) {
     startBattle(room, now);
     bump(room, now);
