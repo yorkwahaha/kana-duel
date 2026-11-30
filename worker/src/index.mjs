@@ -199,6 +199,7 @@ export class RoomObject extends DurableObject {
       return;
     }
     let result = { ok: false, error: "UNKNOWN_COMMAND" };
+    const versionBeforeCommand = this.room.version;
     if (command.type === "ready") result = setReady(this.room, seat, command);
     else if (command.type === "configure") result = configureRoom(this.room, seat, command.config, command.deck);
     else if (command.type === "submit") result = applySubmit(this.room, seat, command);
@@ -209,7 +210,7 @@ export class RoomObject extends DurableObject {
     if (!result.ok) {
       // A due regeneration tick may have settled before this command was rejected.
       // Persist and show that authoritative timer change even though the requested action failed.
-      if (this.room.version !== command.version) {
+      if (this.room.version !== versionBeforeCommand) {
         await this.save();
         this.broadcast();
       }

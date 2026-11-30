@@ -6,7 +6,7 @@ import { URL } from "node:url";
 
 const source = fs.readFileSync(new URL("../online.js", import.meta.url), "utf8");
 
-function harness() {
+function harness(sharedStorage, fetch = async () => { throw new Error("not used"); }) {
   const sockets = [];
   const clipboardWrites = [];
   const timers = new Map();
@@ -22,7 +22,7 @@ function harness() {
     send(payload) { this.sent.push(JSON.parse(payload)); }
     close() { this.readyState = 3; }
   }
-  const storage = new Map([["kana-voice-match-online:AB2C3D", JSON.stringify({ roomCode: "AB2C3D", token: "host-token", playerName: "Host" })]]);
+  const storage = sharedStorage ?? new Map([["kana-voice-match-online:AB2C3D", JSON.stringify({ roomCode: "AB2C3D", token: "host-token", playerName: "Host" })]]);
   const location = new URL("https://example.test/?room=AB2C3D");
   const window = {
     location,
@@ -36,7 +36,7 @@ function harness() {
     URL,
     WebSocket: FakeWebSocket,
     document: { querySelector: () => ({ content: "https://api.example.test" }) },
-    fetch: async () => { throw new Error("not used"); },
+    fetch,
     navigator: { clipboard: { writeText: async (value) => { clipboardWrites.push(value); } } },
     location,
     history: window.history,
@@ -129,6 +129,20 @@ test("terminal close forgets credentials instead of repeatedly resuming them", (
   }
 });
 
+test("a replaced tab can leave locally while the new tab can still resume after reload", () => {
+  const oldTab = harness();
+  const newTab = harness(oldTab.storage);
+  oldTab.online.resume("AB2C3D");
+  assert.equal(newTab.online.resume("AB2C3D"), true);
+  let error;
+  oldTab.online.init({ onError: value => { error = value.code; } });
+  oldTab.sockets[0].emit("close", { code: 4001, reason: "Reconnected from another tab" });
+  assert.equal(error, "SESSION_REPLACED");
+  assert.equal(oldTab.timers.size, 0);
+  oldTab.online.leave();
+  assert.equal(harness(oldTab.storage).online.resume("AB2C3D"), true);
+});
+
 test("opening and immediately closing cannot reset the retry budget", () => {
   const { online, sockets, timers } = harness();
   online.resume("AB2C3D");
@@ -163,4 +177,26 @@ test("an open socket without state eventually reconnects instead of leaving read
   assert.equal(sockets[0].readyState, 3);
   runTimer(500);
   assert.equal(sockets.length, 2);
+});
+
+test("leaving the entry screen releases a late seat without reopening the lobby", async () => {
+  for (const action of ["create", "join"]) {
+    let deliver;
+    const released = [];
+    const fetch = async (url, init) => {
+      if (url.endsWith("/leave")) {
+        released.push([url, JSON.parse(init.body).token]);
+        return { ok: true, json: async () => ({}) };
+      }
+      return new Promise(resolve => { deliver = resolve; });
+    };
+    const { online, sockets, storage } = harness(new Map(), fetch);
+    const pending = online[action]({ playerName: "P", code: "AB2C3D" });
+    online.leave();
+    deliver({ ok: true, json: async () => ({ room: { roomCode: "AB2C3D" }, token: "late" }) });
+    assert.equal(await pending, null);
+    assert.equal(sockets.length, 0);
+    assert.equal(storage.size, 0);
+    assert.deepEqual(released, [["https://api.example.test/rooms/AB2C3D/leave", "late"]]);
+  }
 });

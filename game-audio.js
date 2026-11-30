@@ -1,4 +1,4 @@
-/* global battleOpen */
+/* global battleOpen, AbortController */
 // Audio and TTS runtime extracted from game.js.
 // —— TTS (JPAPP Google) ——
 const TTS_PROXY_URL = "https://jpapp-tts-proxy.yorkwahaha.workers.dev/tts";
@@ -7,7 +7,7 @@ const TTS_VOICE = "ja-JP-Neural2-B";
 let sessionTokenData = null, currentTtsAudio = null, currentCloudTtsObjectUrl = null, ttsSessionId = 0;
 let ttsStartTimer = null, ttsStartResolve = null;
 const ttsBlobCache = new Map();
-const ttsRequestCache = new Map();
+let ttsDownload = null;
 const sharedTtsAudio = new Audio();
 const SILENT_TTS_UNLOCK_SRC = "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
 const TTS_VOLUME = 1;
@@ -76,6 +76,8 @@ function settleTts(ok) {
 }
 function stopTts() {
   ttsSessionId++; revokeCloudUrl();
+  ttsDownload?.abort();
+  ttsDownload = null;
   stopQuestionAudio();
   if (ttsStartTimer) clearTimeout(ttsStartTimer);
   ttsStartTimer = null;
@@ -89,15 +91,29 @@ function stopTts() {
 }
 let sessionTokenPromise = null;
 let sessionTokenFailedAt = 0;
+const QUESTION_AUDIO_TIMEOUT_MS = 8000;
+async function withAudioDeadline(work, controller) {
+  if (typeof AbortSignal.timeout === "function") {
+    const timeout = AbortSignal.timeout(QUESTION_AUDIO_TIMEOUT_MS);
+    if (!controller) return work(timeout);
+    if (typeof AbortSignal.any === "function") return work(AbortSignal.any([controller.signal, timeout]));
+  }
+  controller ||= new AbortController();
+  const timer = setTimeout(() => controller.abort(), QUESTION_AUDIO_TIMEOUT_MS);
+  try { return await work(controller.signal); }
+  finally { clearTimeout(timer); }
+}
 async function getSessionToken() {
   if (sessionTokenData && sessionTokenData.exp > Date.now() + 5000) return sessionTokenData.token;
   if (Date.now() - sessionTokenFailedAt < 5000) throw new Error("session");
   if (!sessionTokenPromise) {
     sessionTokenPromise = (async () => {
       try {
-        const res = await fetch(TTS_SESSION_URL, { signal: AbortSignal.timeout(8000) });
-        if (!res.ok) throw new Error("session");
-        sessionTokenData = await res.json();
+        sessionTokenData = await withAudioDeadline(async (signal) => {
+          const res = await fetch(TTS_SESSION_URL, { signal });
+          if (!res.ok) throw new Error("session");
+          return res.json();
+        });
         sessionTokenFailedAt = 0;
         return sessionTokenData.token;
       } catch (error) {
@@ -123,32 +139,26 @@ async function prepareGoogleTts(text, { rate = "1.0" } = {}) {
   if (!clean) return null;
   const key = `${TTS_VOICE}|${rate}|${clean}`;
   if (ttsBlobCache.has(key)) return { key, blob: ttsBlobCache.get(key) };
-  if (!ttsRequestCache.has(key)) {
-    ttsRequestCache.set(key, (async () => {
-      let res = null;
-      try {
-        for (let i = 0; i < 2; i++) {
-          if (i > 0) await new Promise((resolve) => setTimeout(resolve, 300));
-          const token = await getSessionToken();
-          res = await fetch(TTS_PROXY_URL, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Session-Token": token },
-            body: JSON.stringify({ text: clean, voice: TTS_VOICE, rate: String(rate), pitch: "0.0" }),
-          });
-          if (res.status === 401) { sessionTokenData = null; continue; }
-          break;
-        }
-      } catch { res = null; }
-      if (res?.status === 401) throw new Error("TTS 401 after token refresh");
-      if (!res?.ok) throw new Error("TTS " + (res?.status || "network"));
-      return rememberTtsBlob(key, await res.blob());
-    })().finally(() => ttsRequestCache.delete(key)));
-  }
+  const controller = new AbortController();
+  ttsDownload = controller;
   try {
-    return { key, blob: await ttsRequestCache.get(key) };
-  } catch {
-    return null;
-  }
+    return await withAudioDeadline(async (signal) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const token = await getSessionToken();
+        if (signal.aborted) return null;
+        const res = await fetch(TTS_PROXY_URL, {
+          method: "POST", signal,
+          headers: { "Content-Type": "application/json", "X-Session-Token": token },
+          body: JSON.stringify({ text: clean, voice: TTS_VOICE, rate: String(rate), pitch: "0.0" }),
+        });
+        if (res.status === 401) { sessionTokenData = null; continue; }
+        if (!res.ok) return null;
+        return { key, blob: rememberTtsBlob(key, await res.blob()) };
+      }
+      return null;
+    }, controller);
+  } catch { return null; }
+  finally { if (ttsDownload === controller) ttsDownload = null; }
 }
 function waitForTtsStart(delayMs, my) {
   if (delayMs <= 4) return Promise.resolve(my === ttsSessionId);
@@ -201,6 +211,7 @@ async function scheduleGoogleTts(text, { rate = String(audioPreference("speed"))
   const my = ttsSessionId;
   const target = performance.now() + Math.max(0, Number(delayMs) || 0);
   const prepared = await prepareGoogleTts(clean, { rate });
+  if (my !== ttsSessionId) return false;
   if (!prepared) {
     if (my === ttsSessionId) setTtsStatus(false, "TTS 失敗");
     return false;
@@ -276,8 +287,10 @@ function rememberQuestionBuffer(id, buffer) {
 }
 async function loadQuestionAudioManifest() {
   if (!questionAudioManifestPromise) {
-    questionAudioManifestPromise = fetch("assets/audio/questions/manifest.json")
-      .then((response) => response.ok ? response.json() : null)
+    questionAudioManifestPromise = withAudioDeadline(async (signal) => {
+      const response = await fetch("assets/audio/questions/manifest.json", { signal });
+      return response.ok ? response.json() : null;
+    })
       .then((manifest) => {
         if (!manifest?.records || !Array.isArray(manifest.records)) return null;
         return new Map(manifest.records.map((record) => [record.id, record]));
@@ -288,7 +301,6 @@ async function loadQuestionAudioManifest() {
   if (!manifest) questionAudioManifestPromise = null;
   return manifest;
 }
-const QUESTION_AUDIO_TIMEOUT_MS = 8000;
 async function prepareQuestionAudio(question) {
   if (!question?.id) return null;
   if (questionAudioBufferCache.has(question.id)) {
@@ -529,28 +541,17 @@ function stopCharacterSelectBgm() {
   } catch {}
 }
 
-// —— 戰鬥 BGM：Web Audio 迴圈播，避免影片搶焦點時被暫停 ——
+// —— 戰鬥 BGM：串流長曲；影片或背景中斷後接續同一首 ——
 const BATTLE_BGM_PATHS = [
   "assets/bgm/battle-1.ogg",
   "assets/bgm/battle-2.ogg",
   "assets/bgm/battle-3.ogg",
 ];
 const BATTLE_BGM_VOL = 0.12;
-const battleBgmBufferCache = new Map();
-const battleBgmPending = new Map();
+let battleMusic = null;
 let bgmGain = null;
-let bgmSource = null;
-let bgmHtmlFallback = null;
+let bgmInput = null;
 let bgmWatchdog = null;
-let bgmSessionId = 0;
-let queuedBattleBgmPath = "";
-
-function chooseBattleBgmPath() {
-  if (!queuedBattleBgmPath) {
-    queuedBattleBgmPath = BATTLE_BGM_PATHS[Math.floor(Math.random() * BATTLE_BGM_PATHS.length)];
-  }
-  return queuedBattleBgmPath;
-}
 
 async function ensureAudioCtx() {
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -578,86 +579,63 @@ function clearBgmWatchdog() {
   if (bgmWatchdog) { clearInterval(bgmWatchdog); bgmWatchdog = null; }
 }
 function stopBattleBgm() {
-  bgmSessionId += 1;
   clearBgmWatchdog();
-  try { if (bgmSource) { bgmSource.onended = null; bgmSource.stop(0); bgmSource.disconnect(); } } catch {}
-  bgmSource = null;
-  try { if (bgmGain) bgmGain.disconnect(); } catch {}
-  bgmGain = null;
-  if (bgmHtmlFallback) {
-    try { bgmHtmlFallback.pause(); bgmHtmlFallback.src = ""; } catch {}
-    bgmHtmlFallback = null;
+  if (battleMusic) {
+    battleMusic.pause();
+    battleMusic.removeAttribute("src");
+    battleMusic.load();
+    battleMusic = null;
   }
+  bgmInput?.disconnect();
+  bgmGain?.disconnect();
+  bgmInput = bgmGain = null;
 }
-async function loadBattleBgmBuffer(src) {
-  if (battleBgmBufferCache.has(src)) return battleBgmBufferCache.get(src);
-  if (battleBgmPending.has(src)) return battleBgmPending.get(src);
-  const pending = (async () => {
-    const ctx = await ensureAudioCtx();
-    if (!ctx) return null;
-    const response = await fetch(src);
-    if (!response.ok) return null;
-    const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
-    battleBgmBufferCache.set(src, buffer);
-    return buffer;
-  })().finally(() => battleBgmPending.delete(src));
-  battleBgmPending.set(src, pending);
-  return pending;
-}
-async function preloadBattleBgm() {
-  await loadBattleBgmBuffer(chooseBattleBgmPath()).catch(() => null);
+function preloadBattleBgm() {
+  if (battleMusic) return battleMusic;
+  const music = new Audio();
+  music.loop = true;
+  music.preload = "metadata";
+  music.setAttribute("playsinline", "");
+  music.src = BATTLE_BGM_PATHS[Math.floor(Math.random() * BATTLE_BGM_PATHS.length)];
+  battleMusic = music;
+  if (audioCtx?.state === "running" && audioCtx.createMediaElementSource) {
+    bgmInput = audioCtx.createMediaElementSource(music);
+    bgmGain = audioCtx.createGain();
+    bgmInput.connect(bgmGain);
+    bgmGain.connect(audioCtx.destination);
+  }
+  applyBgmVolume();
+  // 在準備手勢內啟用同一個播放器，延遲到開戰才正式播歌。
+  if (navigator.userActivation?.isActive) {
+    music.play().catch(() => {});
+    music.pause();
+  }
+  return music;
 }
 function applyBgmVolume() {
   const volume = BATTLE_BGM_VOL * audioPreference("bgm");
-  if (bgmGain && audioCtx) {
-    try { bgmGain.gain.setTargetAtTime(volume, audioCtx.currentTime, 0.03); } catch { bgmGain.gain.value = volume; }
-  }
-  if (bgmHtmlFallback) bgmHtmlFallback.volume = volume;
+  if (bgmGain) bgmGain.gain.value = volume;
+  else if (battleMusic) battleMusic.volume = volume;
 }
 function keepBattleBgmAlive() {
-  if (!battleOpen) return;
+  if (!battleOpen || document.hidden || !battleMusic) return;
   if (audioInterrupted) {
     requestBattleAudioRestore(true);
     return;
   }
   if (audioCtx && audioCtx.state !== "running") audioCtx.resume().catch(() => {});
-  if (bgmHtmlFallback && bgmHtmlFallback.paused) bgmHtmlFallback.play().catch(() => {});
-  applyBgmVolume();
+  if (battleMusic.paused) battleMusic.play().catch(() => {});
 }
 async function startBattleBgm() {
-  stopBattleBgm();
-  const my = bgmSessionId;
-  const src = chooseBattleBgmPath();
-  queuedBattleBgmPath = "";
-  try {
-    const ctx = await ensureAudioCtx();
-    if (!ctx || ctx.state !== "running") throw new Error("AudioContext unavailable");
-    const buf = await loadBattleBgmBuffer(src);
-    if (!buf) throw new Error("bgm fetch fail");
-    if (my !== bgmSessionId || !battleOpen) return false;
-    bgmGain = ctx.createGain();
-    bgmGain.gain.value = BATTLE_BGM_VOL * audioPreference("bgm");
-    bgmGain.connect(ctx.destination);
-    const node = ctx.createBufferSource();
-    node.buffer = buf;
-    node.loop = true;
-    node.connect(bgmGain);
-    node.start(0);
-    bgmSource = node;
-  } catch {
-    if (my !== bgmSessionId || !battleOpen) return false;
-    const a = new Audio(src);
-    a.loop = true;
-    a.volume = BATTLE_BGM_VOL * audioPreference("bgm");
-    bgmHtmlFallback = a;
-    a.play().catch(() => {});
-  }
+  if (!battleOpen) return;
+  const music = preloadBattleBgm();
   clearBgmWatchdog();
   bgmWatchdog = setInterval(keepBattleBgmAlive, 250);
   preloadBattleSfx().catch(() => {});
-  return true;
+  if (!document.hidden) await music.play().catch(() => {});
 }
 async function primeBattleAudio() {
+  preloadBattleBgm();
   const ttsUnlock = unlockTtsPlayback();
   const ctx = await ensureAudioCtx();
   if (ctx) {
@@ -668,7 +646,7 @@ async function primeBattleAudio() {
     source.onended = () => source.disconnect();
     source.start(0);
   }
-  await Promise.allSettled([ttsUnlock, preloadBattleSfx(), preloadBattleBgm()]);
+  await Promise.allSettled([ttsUnlock, preloadBattleSfx()]);
 }
 
 let lastBattleAudioRestoreAt = 0;
@@ -688,21 +666,22 @@ function markAudioInterrupted() {
   ttsUnlockPromise = null;
   stopTts();
   try { if (characterSelectBgm && !characterSelectBgm.paused) characterSelectBgm.pause(); } catch {}
-  try { if (bgmHtmlFallback && !bgmHtmlFallback.paused) bgmHtmlFallback.pause(); } catch {}
+  battleMusic?.pause();
 }
 async function restoreBattleAudio() {
+  if (document.hidden) return false;
   const wasInterrupted = audioInterrupted;
+  const music = battleMusic;
   const ctx = await ensureAudioCtx();
   if (wasInterrupted || !ttsPlaybackUnlocked) await unlockTtsPlayback(true).catch(() => {});
+  if (document.hidden) return false;
   if (battleOpen) {
-    const bgmDead = wasInterrupted || (!bgmSource && !bgmHtmlFallback) || (bgmHtmlFallback && bgmHtmlFallback.paused);
-    if (bgmDead) await startBattleBgm();
-    else keepBattleBgmAlive();
+    if (music && music === battleMusic && music.paused) await music.play().catch(() => {});
   } else if (isCharacterSelectScreen()) {
     await startCharacterSelectBgm({ force: wasInterrupted });
   }
   const running = !!(ctx && ctx.state === "running");
-  if (running || (bgmHtmlFallback && !bgmHtmlFallback.paused) || (characterSelectBgm && !characterSelectBgm.paused)) {
+  if (running || (battleMusic && !battleMusic.paused) || (characterSelectBgm && !characterSelectBgm.paused)) {
     audioInterrupted = false;
   }
   return running;

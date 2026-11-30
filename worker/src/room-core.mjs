@@ -78,23 +78,13 @@ function scriptOfSequence(sequence) {
 
 function questionsForConfig(config) {
   const all = [...CANONICAL_QUESTIONS.values()];
-  const eligible = config.mode === "zh-race"
+  let list = config.mode === "zh-race"
     ? all.filter((question) => typeof question.zh === "string" && question.zh.trim())
     : all;
-  let list = eligible;
   if (config.category !== "all") list = list.filter((question) => question.category === config.category);
   if (config.maxLen > 0) list = list.filter((question) => question.kanaSequence.length <= config.maxLen);
   if (config.script === "hira" || config.script === "kata") {
     list = list.filter((question) => scriptOfSequence(question.kanaSequence) === config.script);
-  }
-  if (list.length) return list;
-
-  list = config.category === "all"
-    ? eligible
-    : eligible.filter((question) => question.category === config.category);
-  if (config.maxLen > 0) {
-    const limited = list.filter((question) => question.kanaSequence.length <= config.maxLen);
-    if (limited.length) list = limited;
   }
   return list;
 }
@@ -117,7 +107,17 @@ export function sanitizeDeck(input, configInput = {}) {
   });
 }
 
-function bump(room, now = Date.now()) {
+function bump(room, now = Date.now(), submittingSeat = null) {
+  // Only independent race submissions leave the other seat's board unchanged.
+  // A non-submit change (skill, skip, reconnect, rematch, etc.) closes the window.
+  if (submittingSeat !== null && room.phase === "playing" && room.config.mode !== "listen") {
+    const otherSeat = 1 - submittingSeat;
+    if (room.pendingRaceSeat?.seat !== otherSeat) {
+      room.pendingRaceSeat = { seat: otherSeat, fromVersion: room.version };
+    }
+  } else {
+    room.pendingRaceSeat = null;
+  }
   room.version += 1;
   room.lastActiveAt = now;
 }
@@ -251,7 +251,13 @@ export function setConnected(room, seat, connected, now = Date.now()) {
   if (connected && room.phase === "playing" && room.battle?.regenPauseStartedAt
       && room.players.every((entry) => entry?.connected)) {
     const pausedFor = Math.max(0, now - room.battle.regenPauseStartedAt);
+    const cue = room.battle.listenCue;
+    if (cue) {
+      const pausedAfterCue = Math.max(0, now - Math.max(room.battle.regenPauseStartedAt, cue.answerAt));
+      cue.pausedAnswerMs = (cue.pausedAnswerMs || 0) + pausedAfterCue;
+    }
     room.battle.fighters.forEach((fighter) => {
+      if (!cue) fighter.questionStartedAt += pausedFor;
       if (fighter.regenTicksLeft > 0 && fighter.regenNextAt > 0) fighter.regenNextAt += pausedFor;
     });
     room.battle.regenPauseStartedAt = 0;
@@ -302,6 +308,12 @@ export function configureRoom(room, seat, config, deck, now = Date.now()) {
 
 export function acceptsCommandVersion(room, seat, command) {
   if (command.version === room.version) return true;
+  if (command.type === "submit" && room.phase === "playing" && room.config.mode !== "listen") {
+    const pending = room.pendingRaceSeat;
+    return pending?.seat === seat && Number.isInteger(command.version)
+      && command.version >= pending.fromVersion && command.version < room.version
+      && command.questionId === questionAt(room, seat)?.id;
+  }
   // Both seats may confirm the same lobby snapshot before either receives the other's confirmation.
   return command.type === "ready" && room.phase === "lobby" && command.version === room.version - 1
     && room.players[1 - seat]?.lastReadyVersion === room.version;
@@ -314,6 +326,7 @@ export function setReady(room, seat, { ready = true, characterId }, now = Date.n
   const player = room.players[seat];
   if (!player) return { ok: false, error: "INVALID_SESSION" };
   if (!player.connected) return { ok: false, error: "PLAYER_NOT_CONNECTED" };
+  if (ready && questionsForConfig(room.config).length < 2) return { ok: false, error: "INVALID_DECK" };
   const nextCharacterId = VALID_CHARACTERS.has(characterId) ? characterId : player.characterId;
   const other = room.players[seat === 0 ? 1 : 0];
   if (ready && other?.characterId === nextCharacterId) return { ok: false, error: "CHARACTER_TAKEN" };
@@ -520,14 +533,14 @@ export function applySubmit(room, seat, { questionId, answer }, now = Date.now()
     fighter.hp = Math.max(0, fighter.hp - damage);
     setEvent(room, { type: "miss", seat, damage, wrong: totalWrong, protectedMiss, questionId: question.id }, now);
     finishIfNeeded(room, now);
-    bump(room, now);
+    bump(room, now, seat);
     return { ok: true, correct: false };
   }
   fighter.combo += 1;
   fighter.maxCombo = Math.max(fighter.maxCombo, fighter.combo);
   fighter.corrects += 1;
   const answerStartedAt = room.config.mode === "listen"
-    ? Number(room.battle.listenCue?.answerAt)
+    ? Number(room.battle.listenCue?.answerAt) + (room.battle.listenCue?.pausedAnswerMs || 0)
     : Number(fighter.questionStartedAt);
   const answerMs = Math.max(0, now - (Number.isFinite(answerStartedAt) ? answerStartedAt : now));
   fighter.bestAnswerMs = fighter.bestAnswerMs == null ? answerMs : Math.min(fighter.bestAnswerMs, answerMs);
@@ -552,7 +565,7 @@ export function applySubmit(room, seat, { questionId, answer }, now = Date.now()
     fighter.questionStartedAt = now;
     setEvent(room, { type: "correct", seat, gain, questionId: question.id }, now);
   }
-  bump(room, now);
+  bump(room, now, seat);
   return { ok: true, correct: true };
 }
 

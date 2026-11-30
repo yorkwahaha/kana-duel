@@ -342,6 +342,19 @@ function buildPool(seq, distractorDelta = 0, opts = {}) {
     const overridden = new Set(opts.romajiOverride.filter(Boolean));
     [...bag].forEach((d) => { if (overridden.has(kanaSound(d))) bag.delete(d); });
   }
+  if (opts.romaji) {
+    for (const kana of bag) {
+      // 促音依下一拍發音，長音沿用前一拍的母音。
+      const ambiguous = opts.romaji.some((hint, i) => {
+        if (!["っ", "ッ", "ー"].includes(kana)) return hint === romajiOfKana(kana);
+        const candidate = seq.slice();
+        candidate[i] = kana;
+        const overrides = opts.romajiOverride?.map((value, index) => index === i ? null : value);
+        return romajiSequence(candidate, overrides)[i] === hint;
+      });
+      if (ambiguous) bag.delete(kana);
+    }
+  }
   if (opts.listen) {
     // 聽力模式只能靠聲音：同音字（お/を、ず/づ、じ/ぢ、助詞は=わ…）不能當干擾字。
     const sounds = new Set(seq.map((k, i) => kanaSound(k, opts.romajiOverride?.[i])));
@@ -371,14 +384,13 @@ function readBattleOptsFromUi() {
   const scriptEl = $("opt-script");
   const categoryEl = $("opt-category");
   const modeEl = $("opt-battle-mode");
-  battleOpts = {
+  return {
     mode: modeEl && ["listen", "zh-race"].includes(modeEl.value) ? modeEl.value : "race",
     distractors: dist ? !!dist.checked : true,
     maxLen: maxEl ? (Number(maxEl.value) || 0) : 0,
     script: scriptEl ? (scriptEl.value || "all") : "all",
     category: categoryEl ? (categoryEl.value || "all") : "all",
   };
-  return battleOpts;
 }
 function scriptOfSeq(seq) {
   let hira = 0, kata = 0;
@@ -394,28 +406,17 @@ function scriptOfSeq(seq) {
   return "mixed";
 }
 function selectBattleQuestions(options) {
-  const eligible = options.mode === "zh-race"
+  let list = options.mode === "zh-race"
     ? ALL_QUESTIONS.filter((q) => typeof q.zh === "string" && q.zh.trim())
     : ALL_QUESTIONS.slice();
-  let list = eligible.slice();
   if (options.category !== "all") list = list.filter((q) => q.category === options.category);
   if (options.maxLen > 0) list = list.filter((q) => q.kanaSequence.length <= options.maxLen);
   if (options.script === "hira" || options.script === "kata") {
     list = list.filter((q) => scriptOfSeq(q.kanaSequence) === options.script);
   }
-  if (list.length) return list;
-
-  // 篩太嚴時保留類別，依序放寬假名與長度；只有「全部類別」才回全庫。
-  list = options.category === "all"
-    ? eligible.slice()
-    : eligible.filter((q) => q.category === options.category);
-  if (options.maxLen > 0) {
-    const limited = list.filter((q) => q.kanaSequence.length <= options.maxLen);
-    if (limited.length) list = limited;
-  }
   return list;
 }
 function buildBattleDeck() {
-  readBattleOptsFromUi();
+  battleOpts = readBattleOptsFromUi();
   return shuffle(selectBattleQuestions(battleOpts));
 }

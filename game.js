@@ -3,12 +3,12 @@
 /* global DRAG_TAP_SLOP, DRAG_THRESHOLD, GAUGE_HITS_TO_FULL, healAmount, HEAL_COMBO_COST */
 /* global DODGE_MAX_CHANCE, DODGE_START_CHANCE, DODGE_STEP_CHANCE, MAX_ATTACK_SEGMENTS, MAX_HP, MISS_SELF_DMG_PER_WRONG, MISTAKE_GUARD_DAMAGE_MULT, PRACTICE_ROUND_SIZE */
 /* global REFLECT_DAMAGE_RATIO, REGEN_HP_PER_TICK, REGEN_TICK_MS, REGEN_TICKS, SPECIAL_MULT, STEAL_CHARGE_MIN, STEAL_CHARGE_RATIO */
-/* global TYPE_LABEL, audioCtx, battleOpts, buildBattleDeck, buildPool, categoryLabelOf, clearBattleFx */
+/* global TYPE_LABEL, audioCtx, battleOpts:writable, buildBattleDeck, buildPool, categoryLabelOf, clearBattleFx */
 /* global diamonds, ensureAudioCtx, ensureBlockLayers, fxThemeOf */
 /* global battleModeIntroLabel, battleModeLabel, isChineseRaceBattle, isListenBattle, keepBattleBgmAlive, playAttackBolt, playBlockActivate */
 /* global playCastBurst, playHitSfx, playSfx, playSpecialAftermath */
 /* global preloadBattleBgm, preloadBattleSfx, prefersReducedMotion, questionPromptTitle, readBattleOptsFromUi, speakQuestionAudio */
-/* global romajiSequence, setSfxDuck, setTtsStatus, shakeBattle, showCombo, shuffle */
+/* global selectBattleQuestions, romajiSequence, setSfxDuck, setTtsStatus, shakeBattle, showCombo, shuffle */
 /* global spawnBlockParry, spawnHitBurst, speakGoogleTts, startBattleBgm, stopBattleBgm */
 /* global startCharacterSelectBgm, stopCharacterSelectBgm */
 /* global stopTts, stopVoice, voiceBufCache, wait */
@@ -48,6 +48,14 @@ function showWordReveal(player, q) {
 const charStageSize = { 1: null, 2: null };
 let vsStartTimer = 0;
 function showScreen(name) {
+  if (name !== "battle") {
+    const koStage = document.querySelector(".duel-stage.ko-hold");
+    if (koStage) {
+      stopVoice();
+      setSfxDuck(1);
+      koStage.classList.remove("ko-hold");
+    }
+  }
   if (name === "start") window.KanaLearning?.refresh();
   if (name !== "chars") {
     clearTimeout(vsStartTimer);
@@ -364,15 +372,18 @@ function createBoard(id, slotsId, poolId, feedbackId) {
     load(seq, opts) {
       cancelDragsForBoard(this.id);
       this.slots = seq.map(() => null);
-      this.promptRoma = opts?.showRomaji && (window.KanaLearning?.settings().hints ?? true) ? romajiSequence(seq, opts?.romajiOverride) : null;
+      const romaji = opts?.showRomaji ? romajiSequence(seq, opts.romajiOverride) : null;
+      this.promptRoma = (window.KanaLearning?.settings().hints ?? true) ? romaji : null;
       const prompt = $("prompt" + this.id);
       if (prompt) {
-        prompt.textContent = opts?.promptText || "";
-        prompt.classList.toggle("hidden", !opts?.promptText);
+        const clue = opts?.promptText || (!this.promptRoma && romaji ? romaji.join("") : "");
+        prompt.textContent = clue;
+        prompt.classList.toggle("hidden", !clue);
       }
       this.pool = buildPool(seq, opts?.distractorDelta || 0, {
         noDistractors: !!opts?.noDistractors,
         listen: !!opts?.listen,
+        romaji,
         romajiOverride: opts?.romajiOverride,
       });
       this.locked = false;
@@ -709,6 +720,9 @@ function syncCharSelectUi() {
   updateCharReadyButtons();
 }
 function updateCharReadyButtons() {
+  const count = selectBattleQuestions(readBattleOptsFromUi()).length;
+  const status = $("battle-question-count");
+  if (status) status.textContent = count ? count + " 題" : "0 題，請調整篩選";
   [1, 2].forEach((player) => {
     const btn = document.querySelector('[data-char-ready="' + player + '"]');
     if (!btn) return;
@@ -721,7 +735,7 @@ function updateCharReadyButtons() {
     } else {
       btn.classList.remove("is-ready");
       btn.textContent = "確定";
-      btn.disabled = !mine;
+      btn.disabled = !mine || !count;
     }
   });
 }
@@ -762,6 +776,7 @@ function onPickChar(player, c, withSound = true) {
   layoutCharWheel(player);
 }
 function onCharConfirm(player) {
+  if (!selectBattleQuestions(readBattleOptsFromUi()).length) return;
   const mine = player === 1 ? pickP1 : pickP2;
   if (!mine) return;
   if (player === 1) readyP1 = true;
@@ -770,6 +785,9 @@ function onCharConfirm(player) {
   playSfx("sfx_click", 0.35);
   renderCharGrid();
   if (readyP1 && readyP2 && pickP1 && pickP2) playVsThenBattle();
+}
+for (const id of ["opt-battle-mode", "opt-category", "opt-script", "opt-maxlen"]) {
+  $(id)?.addEventListener("change", updateCharReadyButtons);
 }
 function bindCharCarouselSwipe() {
   document.querySelectorAll("[data-char-stage]").forEach((stage) => {
@@ -938,12 +956,12 @@ let practiceKind = "listen";
 let practiceDailyDate = "";
 let practiceOpenedAt = 0;
 function startPractice(options = {}) {
+  gameMode = "practice";
   if (!ALL_QUESTIONS.length) {
     setResultScreen("題庫尚未就緒", "請重新載入後再試。");
     return;
   }
   practiceEpoch += 1;
-  gameMode = "practice";
   cancelAllDrags();
   // 從大題庫抽一輪，避免一次上百題
   practiceKind = options.kind || "listen";
@@ -1012,12 +1030,14 @@ function hideReward() {
   stage?.classList.remove("show");
   stage?.setAttribute("aria-hidden", "true");
   const vid = $("reward-video");
+  vid.onended = vid.onerror = null;
   try { vid.pause(); vid.removeAttribute("src"); vid.load(); } catch {}
   $("reward-timer-bar").classList.remove("run");
   if (focusWasInside && rewardReturnFocus?.isConnected) rewardReturnFocus.focus();
   rewardReturnFocus = null;
 }
 function playCastVideo(q) {
+  const epoch = practiceEpoch;
   return new Promise((resolve) => {
     const vid = $("reward-video"), still = $("reward-still"), bar = $("reward-timer-bar");
     if (prefersReducedMotion()) {
@@ -1036,9 +1056,14 @@ function playCastVideo(q) {
     if (q.castVideo) {
       still.classList.add("hidden"); vid.classList.remove("hidden");
       vid.onended = () => { clearTimeout(hard); finish(); };
-      vid.onerror = () => { still.classList.remove("hidden"); still.src = q.image; setTimeout(() => { clearTimeout(hard); finish(); }, 3000); };
+      const showStill = () => {
+        if (epoch !== practiceEpoch) return;
+        still.classList.remove("hidden");
+        still.src = q.image;
+      };
+      vid.onerror = showStill;
       vid.src = q.castVideo; vid.muted = true;
-      vid.play().catch(() => { still.classList.remove("hidden"); still.src = q.image; setTimeout(() => { clearTimeout(hard); finish(); }, 3000); });
+      vid.play().catch(showStill);
     } else {
       vid.classList.add("hidden"); still.classList.remove("hidden"); still.src = q.image;
       setTimeout(() => { clearTimeout(hard); finish(); }, 3000);
@@ -1057,7 +1082,9 @@ async function playReward(q) {
   const rewardStage = $("reward-stage");
   rewardStage.classList.add("show");
   rewardStage.setAttribute("aria-hidden", "false");
-  rewardStage.querySelector(".reward-panel")?.focus();
+  busy = false;
+  $("btn-next").disabled = false;
+  $("btn-next").focus();
   if (q.rewardMode === "cast_skill") {
     $("reward-kicker").textContent = "SKILL CAST · 3s";
     $("reward-title").textContent = "技能發動";
@@ -1077,14 +1104,12 @@ async function playReward(q) {
     await Promise.all([playCastVideo(q), speakQuestionAudio(q)]);
   }
   if (epoch !== practiceEpoch) return;
-  busy = false;
-  $("btn-next").disabled = false;
   $("btn-replay").disabled = false;
-  if (epoch !== practiceEpoch) return;
-  $("btn-next").focus();
 }
 function practiceNext() {
-  if (busy) return;
+  if (busy || !results[qi]) return;
+  practiceEpoch += 1;
+  stopTts();
   hideReward();
   if (qi >= QUESTIONS.length - 1) {
     const ok = results.filter((r) => r === "ok").length;
@@ -1546,7 +1571,7 @@ function syncFighterPassive(player) {
 function playVsThenBattle() {
   if (!pickP1 || !pickP2) return;
   stopCharacterSelectBgm();
-  readBattleOptsFromUi();
+  battleOpts = readBattleOptsFromUi();
   document.querySelectorAll('[data-vs="img1"]').forEach((el) => { el.src = pickP1.image; });
   document.querySelectorAll('[data-vs="img2"]').forEach((el) => { el.src = pickP2.image; });
   document.querySelectorAll('[data-vs="name1"]').forEach((el) => {
@@ -1565,7 +1590,7 @@ function playVsThenBattle() {
   stage.classList.add("show");
   stage.setAttribute("aria-hidden", "false");
   syncLockedViewport();
-  preloadBattleBgm().catch(() => {});
+  preloadBattleBgm();
   preloadBattleSfx().catch(() => {});
   playSfx("fanfare", 0.35);
   clearTimeout(vsStartTimer);
@@ -1578,6 +1603,14 @@ function playVsThenBattle() {
 }
 
 function startBattle() {
+  battleDeck = buildBattleDeck();
+  if (!battleDeck.length) {
+    readyP1 = readyP2 = false;
+    showScreen("chars");
+    renderCharGrid();
+    startCharacterSelectBgm().catch(() => {});
+    return;
+  }
   battleEpoch += 1;
   gameMode = "battle";
   cancelAllDrags();
@@ -1586,7 +1619,6 @@ function startBattle() {
   stopVoice();
   stopTts();
   hp = { 1: MAX_HP, 2: MAX_HP };
-  battleDeck = buildBattleDeck();
   const listen = isListenBattle();
   const rule = $("rule-chip");
   if (rule) {
@@ -1840,6 +1872,9 @@ function resultMarkup(text) {
   return colorizePlayerTags(text || "—");
 }
 function setResultScreen(title, summary, withBattleStats, customRows = "", battleWinner) {
+  document.querySelectorAll(".btn-again-home").forEach((button) => {
+    button.textContent = gameMode === "practice" ? "回首頁" : gameMode === "online" ? "離開對戰" : "回到角色選擇";
+  });
   document.querySelectorAll(".result-title").forEach((el) => {
     el.innerHTML = battleWinner === undefined ? resultMarkup(title) : battleResultHeadline(battleWinner);
   });
@@ -1860,8 +1895,8 @@ function setResultScreen(title, summary, withBattleStats, customRows = "", battl
 
 /** 敗北餘韻：先讓灰階／慘叫留在對戰畫面，再進結算 */
 async function playBattleDefeatOutro(loser, winner) {
+  const epoch = battleEpoch;
   battleOpen = false;
-  battleEpoch += 1;
   stopRegen(1);
   stopRegen(2);
   stopBattleClock();
@@ -1892,23 +1927,28 @@ async function playBattleDefeatOutro(loser, winner) {
   stopBattleBgm();
   // 等最後幾下 hit SFX 衰减，再清楚播慘叫
   await wait(prefersReducedMotion() ? 140 : 420);
+  if (epoch !== battleEpoch) return;
   await playVoice(loserCh && loserCh.voiceDefeat, 1);
+  if (epoch !== battleEpoch) return;
   // 黑白敗北餘韻再多留一秒再進結算
   await wait(prefersReducedMotion() ? 520 : 1900);
+  if (epoch !== battleEpoch) return;
   setSfxDuck(1);
   clearBattleFx();
   stage?.classList.remove("ko-hold");
 }
 
 async function finishBattleDefeat(loser, winner, summary) {
+  const epoch = ++battleEpoch;
   await playBattleDefeatOutro(loser, winner);
+  if (epoch !== battleEpoch) return;
   setResultScreen("", summary, true, "", winner);
   playSfx("fanfare", 0.55);
 }
 
 async function finishBattleDraw(summary) {
   battleOpen = false;
-  battleEpoch += 1;
+  const epoch = ++battleEpoch;
   stopRegen(1);
   stopRegen(2);
   stopBattleClock();
@@ -1924,6 +1964,7 @@ async function finishBattleDraw(summary) {
   showCombo("DOUBLE KO", "lg");
   shakeBattle(true);
   await wait(prefersReducedMotion() ? 450 : 1200);
+  if (epoch !== battleEpoch) return;
   clearBattleFx();
   setResultScreen("", summary, true, "", null);
   playSfx("fanfare", 0.4);
@@ -2510,7 +2551,6 @@ function battleSkip(player) {
     return;
   }
   const b = boards[player];
-  if (b.locked) return;
   combo[player] = 0;
   updatePlayerMeters(player);
   playSfx("sfx_miss", 0.25);

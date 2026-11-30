@@ -123,7 +123,6 @@
     kanji,
     zh,
     speakText: reading,
-    rewardMode: "celebrate",
     category,
     tags: category === "loanword" ? [labels.get(category), "片仮名"] : [labels.get(category)],
   })));

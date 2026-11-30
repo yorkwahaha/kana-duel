@@ -82,6 +82,43 @@ function createPlayingRoom(mode = "race") {
   return room;
 }
 
+test("simultaneous independent submissions count for both seats once in both race modes", () => {
+  for (const mode of ["race", "zh-race"]) {
+    for (const first of [0, 1]) {
+      const room = createPlayingRoom(mode);
+      const second = 1 - first;
+      const command = { type: "submit", version: room.version, questionId: "neko", answer: ["ね", "こ"] };
+      assert.ok(applySubmit(room, first, command, 2000).correct);
+      assert.ok(acceptsCommandVersion(room, second, command));
+      assert.ok(applySubmit(room, second, command, 2001).correct);
+      assert.equal(acceptsCommandVersion(room, second, command), false);
+      assert.equal(acceptsCommandVersion(room, first, command), false);
+      assert.deepEqual(room.battle.fighters.map(fighter => fighter.corrects), [1, 1]);
+    }
+  }
+});
+
+test("stale race acceptance is limited to the original question across opponent submissions", () => {
+  const room = createPlayingRoom();
+  const command = { type: "submit", version: room.version, questionId: "neko", answer: ["ね", "こ"] };
+  applySubmit(room, 0, command, 2000);
+  applySubmit(room, 0, { questionId: "inu", answer: ["い", "ぬ"] }, 2500);
+  assert.ok(acceptsCommandVersion(room, 1, command));
+  for (const change of [{ questionId: "inu" }, { type: "attack" }, { version: room.version + 1 }, { version: command.version - 1 }]) {
+    assert.equal(acceptsCommandVersion(room, 1, { ...command, ...change }), false);
+  }
+  applySubmit(room, 1, { ...command, answer: ["い", "ぬ"] }, 2700);
+  assert.equal(acceptsCommandVersion(room, 1, command), false, "a miss consumes this attempt even on the same question");
+  const fresh = { ...command, version: room.version };
+  setConnected(room, 0, false, 2900);
+  setConnected(room, 0, true, 3100);
+  assert.equal(acceptsCommandVersion(room, 1, fresh), false, "reconnection requires a fresh snapshot");
+  const listen = createPlayingRoom("listen");
+  const shared = { ...command, version: listen.version };
+  applySubmit(listen, 0, shared, listen.battle.listenCue.answerAt + 100);
+  assert.equal(acceptsCommandVersion(listen, 1, shared), false);
+});
+
 test("simultaneous ready confirmations start the match only against the same lobby settings", () => {
   for (const first of [0, 1]) {
     const room = createConnectedRoom();
@@ -112,7 +149,6 @@ test("online rooms require the complete configured question set and ignore host-
   assert.deepEqual(deck[0], { id: "neko", answer: ["ね", "こ"] });
   assert.throws(() => sanitizeDeck([{ id: "neko" }, { id: "inu" }], { category: "animals" }), /INVALID_DECK/);
   assert.throws(() => sanitizeDeck([{ id: "forged" }, { id: "inu" }, { id: "tori" }, { id: "sakana" }], { category: "animals" }), /INVALID_DECK/);
-  assert.equal(sanitizeDeck(animals, { category: "animals", script: "kata" }).length, 4);
   assert.throws(() => sanitizeDeck(Array.from({ length: 501 }, (_, index) => ({ id: `q${index}`, answer: ["あ"] }))), /INVALID_DECK/);
 });
 
@@ -449,4 +485,28 @@ test("Yo regeneration heals ten server-timed ticks and pauses while disconnected
   assert.deepEqual(settleTimedEffects(room, 12999), []);
   assert.equal(settleTimedEffects(room, 13000)[0].amount, 36);
   assert.equal(fighter.hp, 2072);
+});
+
+test("overlapping disconnects exclude only unplayable time from answers", () => {
+  for (const mode of ["race", "zh-race", "listen"]) {
+    const room = createPlayingRoom(mode);
+    const start = mode === "listen" ? room.battle.listenCue.answerAt : room.battle.fighters[0].questionStartedAt;
+    const pause = mode === "listen" ? start - 150 : start + 100;
+    setConnected(room, 0, false, pause);
+    setConnected(room, 1, false, pause + 20);
+    setConnected(room, 0, true, pause + 150);
+    setConnected(room, 1, true, start + 500);
+    setConnected(room, 0, false, start + 600);
+    setConnected(room, 0, true, start + 700);
+    const q = room.deck[0];
+    assert.ok(applySubmit(room, 0, { questionId: q.id, answer: q.answer }, start + 1000).correct);
+    assert.equal(room.battle.fighters[0].totalAnswerMs, mode === "listen" ? 400 : 500, mode);
+  }
+});
+
+test("strict filters reject a legacy fallback deck even on rematch", () => {
+  const room = createConnectedRoom();
+  room.config.script = "kata";
+  assert.throws(() => sanitizeDeck(room.deck, room.config), /INVALID_DECK/);
+  assert.equal(setReady(room, 0, { ready: true, characterId: "ao" }).error, "INVALID_DECK");
 });

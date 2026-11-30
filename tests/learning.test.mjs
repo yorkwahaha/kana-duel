@@ -4,13 +4,13 @@ import test from "node:test";
 import vm from "node:vm";
 
 const bank = Array.from({ length: 20 }, (_, i) => ({ id: `q${i}`, zh: `詞${i}` }));
-function harness(saved, denied = false) {
+function harness(saved, denied = false, document = { getElementById() { return null; } }) {
   const storage = new Map(saved ? [["kana-learning-v1", saved]] : []);
   const window = { KANA_QUESTIONS: bank, localStorage: {
     getItem(key) { if (denied) throw new Error("denied"); return storage.get(key); },
     setItem(key, value) { if (denied) throw new Error("denied"); storage.set(key, value); },
   } };
-  const context = vm.createContext({ window, document: { getElementById() { return null; } }, Date, console });
+  const context = vm.createContext({ window, document, Date, console });
   vm.runInContext(fs.readFileSync(new URL("../game-learning.js", import.meta.url), "utf8"), context);
   return { learning: window.KanaLearning, storage };
 }
@@ -77,4 +77,36 @@ test("persisted unknown IDs, invalid dates and excessive numeric data are reject
   assert.equal(learning.settings().voice, 1);
   learning.recordAttempt("unknown", true, 1, "2026-10-01");
   assert.equal(learning.summary("2026-10-01").attempts, 0);
+});
+
+test("daily streak survives the 90-day window, reload, duplicate and a missed day", () => {
+  const { learning, storage } = harness();
+  const day = (n) => new Date(Date.UTC(2026, 0, n)).toISOString().slice(0, 10);
+  for (let n = 1; n <= 96; n++) learning.completeDaily(day(n));
+  const saved = storage.get("kana-learning-v1");
+  assert.equal(JSON.parse(saved).daily.length, 90);
+  const next = harness(saved).learning;
+  next.completeDaily(day(1));
+  assert.equal(next.summary(day(97)).dailyStreak, 96);
+  next.completeDaily(day(98));
+  assert.equal(next.summary(day(98)).dailyStreak, 1);
+});
+
+test("a closed learning journal updates its home summary without rebuilding the wrong list", () => {
+  const dialog = { open: false };
+  const home = {};
+  const list = { rows: [], replaceChildren() { this.rows = []; }, appendChild(item) { this.rows.push(item); } };
+  let created = 0;
+  const document = {
+    getElementById(id) { return ({ "learning-dialog": dialog, "learning-summary": home, "learning-wrong-list": list })[id]; },
+    createElement() { created++; return {}; },
+  };
+  const { learning } = harness(null, false, document);
+  for (const q of bank) learning.recordAttempt(q.id, false);
+  assert.equal(created, 0);
+  assert.match(home.textContent, /20 詞/);
+  dialog.open = true;
+  learning.refresh();
+  assert.equal(list.rows.length, bank.length);
+  assert.ok(list.rows.some(row => row.textContent.includes(bank[0].zh)));
 });

@@ -51,6 +51,7 @@ test("Chinese-to-Japanese race uses only questions with Traditional Chinese prom
     script: "all",
   });
   assert.equal(questions.length, ALL_QUESTIONS.length);
+  assert.equal(selectBattleQuestions({ mode: "zh-race", category: "animals", maxLen: 4, script: "kata" }).length, 0);
   assert.ok(questions.every((question) => typeof question.zh === "string" && question.zh.trim()));
   assert.equal(questions.some((question) => question.id === "domain"), true);
 });
@@ -270,7 +271,7 @@ test("online invite, lobby, and VS intro use the phone-first interaction contrac
   const css = read("styles.css");
   assert.doesNotMatch(html, /id="btn-online-back"/);
   assert.match(html, /class="sr-only" id="online-connection"/);
-  assert.match(html, /id="btn-online-invite-exit"[^>]*>離開遊戲</);
+  assert.match(html, /id="btn-online-invite-exit"[^>]*>回首頁</);
   assert.match(game, /function setInviteMode\(enabled, code = ""\)/);
   assert.match(game, /\$\("btn-online-create"\)\.disabled = inviteMode/);
   assert.match(game, /\$\("online-code-input"\)\.disabled = inviteMode/);
@@ -340,13 +341,6 @@ test("character select turns as a continuous revolver wheel", () => {
   assert.match(game, /主動技「" \+ \(c\.active\?\.label \|\| "—"\) \+ "」"/);
   assert.match(game, /name\.split\("・"\)\.pop\(\)/);
   assert.match(css, /\.char-card \.meta \.active-desc/);
-});
-
-test("battle BGM preload fetches only the selected track", () => {
-  const audio = read("game-audio.js");
-  assert.match(audio, /function chooseBattleBgmPath\(\)/);
-  assert.match(audio, /async function preloadBattleBgm\(\) \{\s*await loadBattleBgmBuffer\(chooseBattleBgmPath\(\)\)/);
-  assert.doesNotMatch(audio, /Promise\.all\(BATTLE_BGM_PATHS\.map/);
 });
 
 test("local result shows named matchup and P1 P2 column headers", () => {
@@ -445,7 +439,7 @@ test("online result uses one upright, aligned comparison view", () => {
   const online = read("game-online.js");
   const css = read("styles.css");
   assert.match(game, /customRows \|\| \(withBattleStats \? buildBattleStatsRows\(\) : ""\)/);
-  assert.match(online, /button\.textContent = "離開對戰"/);
+  assert.match(game, /gameMode === "online" \? "離開對戰"/);
   assert.match(game, /KanaBattleOnline\?\.isActive\(\)[\s\S]*?KanaBattleOnline\.leaveBattle\(\)/);
   assert.match(game, /document\.querySelectorAll\("\.btn-again"\)[\s\S]*?KanaBattleOnline\.returnToLobby\(\)/);
   assert.match(online, /statRow\("最快答題"/);

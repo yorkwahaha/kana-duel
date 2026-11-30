@@ -1,11 +1,11 @@
 /* global self, caches, Response */
 // Change VERSION whenever shell files change; activation waits for old tabs to close.
-const VERSION = "20261128-1";
+const VERSION = "20261130-3";
 const PREFIX = "kana-duel-";
 const SHELL_CACHE = `${PREFIX}${VERSION}-shell`;
 const MEDIA_CACHE = `${PREFIX}${VERSION}-media`;
 const scopeUrl = new URL(self.registration.scope);
-const scriptVersion = "20261128";
+const scriptVersion = "2026113003";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "assets/cover.png", "assets/icons/icon-192.png", "assets/icons/icon-512.png",
   "assets/audio/questions/manifest.json", `styles.css?v=${scriptVersion}`, `special-vfx.css?v=${scriptVersion}`,
   ...["questions-data", "questions-expansion-data", "game-content", "game-learning", "game-audio", "game-vfx", "online", "game", "game-online", "pwa"].map((name) => `${name}.js?v=${scriptVersion}`),
@@ -25,7 +25,7 @@ self.addEventListener("activate", (event) => {
 
 // Serial cache writes keep the 48-entry bound even with concurrent media requests.
 let mediaWrites = Promise.resolve();
-async function routeRequest(request) {
+async function routeRequest(request, event) {
   const url = new URL(request.url);
   const sameScope = url.origin === scopeUrl.origin && url.pathname.startsWith(scopeUrl.pathname);
   if (request.method !== "GET" || !sameScope) return fetch(request);
@@ -56,8 +56,8 @@ async function routeRequest(request) {
       const keys = await cache.keys();
       for (const key of keys.slice(0, Math.max(0, keys.length - 48))) await cache.delete(key);
     });
-    await mediaWrites.catch(() => {});
+    event.waitUntil(mediaWrites.catch(() => {}));
   }
   return response;
 }
-self.addEventListener("fetch", (event) => { event.respondWith(routeRequest(event.request)); });
+self.addEventListener("fetch", (event) => { event.respondWith(routeRequest(event.request, event)); });

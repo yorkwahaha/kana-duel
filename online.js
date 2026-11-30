@@ -15,6 +15,7 @@ window.KanaBattleOnlineClient = (() => {
   let handlers = { onState() {}, onConnection() {}, onError() {} };
 
   const ERROR_MESSAGES = {
+    SESSION_REPLACED: "另一個分頁已接手這個房間，請在該分頁繼續對戰。",
     ROOM_NOT_FOUND: "找不到房間，請確認房號。",
     ROOM_FULL: "房間已有兩位玩家。",
     ROOM_ALREADY_STARTED: "這局已開始，無法加入。",
@@ -200,10 +201,11 @@ window.KanaBattleOnlineClient = (() => {
       if (intentionalClose) { emitConnection("closed"); return; }
       if (event.code === 4000 || event.code === 4001) {
         intentionalClose = true;
-        forgetSession();
+        const replaced = event.code === 4001 && event.reason === "Reconnected from another tab";
+        if (!replaced && loadSession(roomCode)?.token === token) forgetSession();
         token = "";
         emitConnection("closed");
-        emitError(event.code === 4000 ? "ROOM_NOT_FOUND" : "INVALID_SESSION", event.reason);
+        emitError(replaced ? "SESSION_REPLACED" : event.code === 4000 ? "ROOM_NOT_FOUND" : "INVALID_SESSION", event.reason);
         return;
       }
       scheduleReconnect();
@@ -235,24 +237,37 @@ window.KanaBattleOnlineClient = (() => {
     return room;
   }
 
-  async function create({ playerName, config, deck }) {
-    emitConnection("creating");
+  let entryGeneration = 0;
+  function releaseSeat(code, seatToken) {
+    return request(`/rooms/${encodeURIComponent(code)}/leave`, {
+      method: "POST", body: JSON.stringify({ token: seatToken }), keepalive: true,
+    }).catch(() => {});
+  }
+
+  async function enterRoom(path, status, payload) {
+    const generation = ++entryGeneration;
+    emitConnection(status);
     try {
-      return acceptSession(await request("/rooms", { method: "POST", body: JSON.stringify({ playerName, config, deck }) }), playerName);
+      const data = await request(path, { method: "POST", body: JSON.stringify(payload) });
+      if (generation !== entryGeneration) {
+        void releaseSeat(data.room.roomCode, data.token);
+        return null;
+      }
+      return acceptSession(data, payload.playerName);
     } catch (error) {
+      if (generation !== entryGeneration) return null;
       emitConnection("idle"); emitError(error.message); throw error;
     }
+  }
+
+  function create({ playerName, config, deck }) {
+    return enterRoom("/rooms", "creating", { playerName, config, deck });
   }
 
   async function join({ playerName, code }) {
     const clean = normalizeRoomCode(code);
     if (!clean) { emitError("INVALID_ROOM"); throw new Error("INVALID_ROOM"); }
-    emitConnection("joining");
-    try {
-      return acceptSession(await request(`/rooms/${encodeURIComponent(clean)}/join`, { method: "POST", body: JSON.stringify({ playerName }) }), playerName);
-    } catch (error) {
-      emitConnection("idle"); emitError(error.message); throw error;
-    }
+    return enterRoom(`/rooms/${encodeURIComponent(clean)}/join`, "joining", { playerName });
   }
 
   function resume(code) {
@@ -260,6 +275,7 @@ window.KanaBattleOnlineClient = (() => {
     if (!clean) return false;
     const saved = loadSession(clean);
     if (!saved?.token || saved.roomCode !== clean || typeof saved.token !== "string") return false;
+    entryGeneration += 1;
     roomCode = clean;
     token = saved.token;
     room = null;
@@ -282,6 +298,7 @@ window.KanaBattleOnlineClient = (() => {
   }
 
   function leave(options = {}) {
+    entryGeneration += 1;
     const activeSocket = socket;
     const activeCode = roomCode;
     const activeToken = token;
@@ -290,13 +307,11 @@ window.KanaBattleOnlineClient = (() => {
     clearReadySync();
     if (activeSocket?.readyState === window.WebSocket.OPEN && room) send("leave");
     if (activeCode && activeToken) {
-      void request(`/rooms/${encodeURIComponent(activeCode)}/leave`, {
-        method: "POST", body: JSON.stringify({ token: activeToken }), keepalive: true,
-      }).catch(() => {});
+      void releaseSeat(activeCode, activeToken);
     }
     if (activeSocket) setTimeout(() => activeSocket.close(1000, "Left room"), 160);
     socket = null;
-    if (options.forget !== false) forgetSession(activeCode);
+    if (options.forget !== false && activeToken && loadSession(activeCode)?.token === activeToken) forgetSession(activeCode);
     room = null; roomCode = ""; token = ""; reconnectAttempts = 0;
     const url = new URL(location.href);
     url.searchParams.delete("room");

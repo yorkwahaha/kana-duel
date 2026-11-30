@@ -19,6 +19,31 @@ function functions(names, globals = {}) {
 }
 const fighter = () => ({ classList: { add: noop, remove: noop }, querySelector: () => null, offsetWidth: 0 });
 
+test("race has a whole-word clue with slot hints off and other modes keep their own clues", () => {
+  let hints = false;
+  const prompt = { classList: { toggle: (_, hide) => { prompt.hidden = hide; } } };
+  const context = functions(["createBoard"], {
+    window: { KanaLearning: { settings: () => ({ hints }) } }, $: id => id === "prompt1" ? prompt : null,
+    cancelDragsForBoard: noop, buildPool: () => [], romajiSequence: () => ["mi", "zu"],
+  });
+  const board = context.createBoard("1", "slots1", "pool1", "feedback1");
+  board.render = noop;
+  const seq = ["み", "ず"];
+  board.load(seq, { showRomaji: true });
+  assert.equal(prompt.textContent, "mizu");
+  assert.equal(prompt.hidden, false);
+  assert.equal(board.promptRoma, null);
+  hints = true;
+  board.load(seq, { showRomaji: true });
+  assert.deepEqual(board.promptRoma, ["mi", "zu"]);
+  assert.equal(prompt.hidden, true);
+  board.load(seq, { promptText: "水" });
+  assert.equal(prompt.textContent, "水");
+  board.load(seq, { listen: true });
+  assert.equal(prompt.textContent, "");
+  assert.equal(prompt.hidden, true);
+});
+
 function attackHarness({ hp, onWait }) {
   const outcome = { draw: null, defeat: null };
   const context = functions(["applyAttack", "splitComboDamage"], {
@@ -34,6 +59,26 @@ function attackHarness({ hp, onWait }) {
   });
   return { context, outcome };
 }
+
+test("leaving during a local defeat or draw never shows old results or plays a late defeat voice", async () => {
+  for (const draw of [false, true]) {
+    for (const leave of [false, true]) {
+      const screens = [], voices = [];
+      const context = functions(["playBattleDefeatOutro", "finishBattleDefeat", "finishBattleDraw"], {
+        battleEpoch: 5, battleOpen: true, $: () => null, document: { querySelector: () => null },
+        stopRegen: noop, stopBattleClock: noop, cancelAllDrags: noop, stopTts: noop, stopVoice: noop,
+        setSfxDuck: noop, charOf: () => ({ voiceDefeat: "defeat.mp3" }), showCombo: noop,
+        shakeBattle: noop, stopBattleBgm: noop, prefersReducedMotion: () => true, setFighterPose: noop,
+        clearBattleFx: noop, playSfx: noop, playVoice: url => voices.push(url), setResultScreen: () => screens.push("result"),
+        wait: async () => { if (leave) context.battleEpoch++; },
+      });
+      if (draw) await context.finishBattleDraw("draw");
+      else await context.finishBattleDefeat(2, 1, "KO");
+      assert.deepEqual(screens, leave ? [] : ["result"]);
+      assert.deepEqual(voices, leave || draw ? [] : ["defeat.mp3"]);
+    }
+  }
+});
 
 test("a queued attack from an already-defeated attacker is dropped", async () => {
   const { context, outcome } = attackHarness({ hp: { 1: 0, 2: 100 } });

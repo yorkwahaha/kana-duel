@@ -26,6 +26,70 @@ function functions(names, globals = {}) {
   return context;
 }
 
+test("practice rewards allow the next question while their media is still pending", async () => {
+  const nodes = new Map();
+  const el = (id) => {
+    if (!nodes.has(id)) nodes.set(id, { style: {}, classList: { add() {} }, querySelector() {}, setAttribute() {}, focus() {} });
+    return nodes.get(id);
+  };
+  let finishAudio;
+  const context = functions(["playReward", "practiceNext"], {
+    practiceEpoch: 0, busy: false, boards: { practice: { lockGold() {} } }, playSfx() {}, document: {}, $: el,
+    rewardReturnFocus: null, showCombo() {}, wait: async () => {}, wordRevealCopy: () => ({}),
+    playCastVideo: async () => {}, speakQuestionAudio: () => new Promise(resolve => { finishAudio = resolve; }),
+    qi: 0, QUESTIONS: [{}, {}], results: ["ok", null], hideReward() {}, stopTts() {}, loadPracticeQuestion() {}, requestAnimationFrame() {},
+  });
+  const pending = context.playReward({});
+  await nextTick();
+  assert.equal(el("btn-next").disabled, false);
+  context.practiceNext();
+  assert.equal(context.qi, 1);
+  finishAudio();
+  await pending;
+  assert.equal(el("btn-replay").disabled, true, "old reward must not enable controls on the new question");
+});
+
+test("a stalled manifest body aborts and the next request can reload it", async () => {
+  const context = audioContext();
+  let deadline;
+  context.AbortController = globalThis.AbortController;
+  context.AbortSignal = { timeout() { deadline = new globalThis.AbortController(); return deadline.signal; } };
+  let calls = 0;
+  context.fetch = async (_, opts) => {
+    calls += 1;
+    if (calls > 1) return { ok: true, json: async () => ({ records: [{ id: "q", file: "q.mp3" }] }) };
+    return { ok: true, json: () => new Promise((_, reject) => opts?.signal?.addEventListener("abort", reject)) };
+  };
+  vm.runInContext(read("game-audio.js"), context);
+  const pending = context.loadQuestionAudioManifest();
+  await nextTick();
+  assert.ok(deadline, "the manifest needs a request deadline");
+  deadline.abort();
+  assert.equal(await pending, null);
+  assert.equal((await context.loadQuestionAudioManifest()).get("q").file, "q.mp3");
+});
+
+test("stopping an old cloud cue aborts its response body and permits an immediate retry", async () => {
+  const context = audioContext();
+  Object.assign(context, { AbortSignal: globalThis.AbortSignal, AbortController: globalThis.AbortController });
+  vm.runInContext(read("game-audio.js"), context);
+  context.getSessionToken = async () => "test-session";
+  let firstSignal;
+  let calls = 0;
+  context.fetch = async (_, opts) => {
+    if (++calls > 1) return { ok: true, blob: async () => "new audio" };
+    firstSignal = opts.signal;
+    return { ok: true, blob: () => new Promise((_, reject) => firstSignal?.addEventListener("abort", reject)) };
+  };
+  const first = context.prepareGoogleTts("ねこ");
+  await nextTick();
+  context.stopTts();
+  assert.equal(firstSignal?.aborted, true);
+  const retry = context.prepareGoogleTts("ねこ");
+  assert.equal(await first, null);
+  assert.equal((await retry).blob, "new audio");
+});
+
 test("per-mora romaji handles gemination, ch and long vowels without changing slots", () => {
   const context = vm.createContext({ window: {}, document: { getElementById() {} }, setTimeout, Promise });
   for (const name of ["questions-data.js", "questions-expansion-data.js", "game-content.js"]) vm.runInContext(read(name), context);
@@ -243,5 +307,68 @@ test("character conflict restores a valid choice even if the saved selection now
     callback({ code: "CHARACTER_TAKEN", message: "請換角色" });
     assert.equal(rendered, "rin");
     assert.equal(message, "請換角色");
+  }
+});
+
+test("resuming a finished room shows online results and rematches with the saved fighter", async () => {
+  let handlers, result, ready;
+  const classes = new Set();
+  const client = { init(value) { handlers = value; }, normalizeRoomCode() {}, ready(...args) { ready = args; return true; } };
+  const context = vm.createContext({
+    window: { KanaBattleOnlineClient: client }, location: { href: "https://example.test/" }, URL,
+    document: { body: { classList: { add: value => classes.add(value), remove: value => classes.delete(value) } }, querySelectorAll: () => [] },
+    $: id => id === "online-pause" ? { classList: { toggle() {} } } : null,
+    bindTap() {}, performance: { now: () => 1000 }, attackQueue: Promise.resolve(), battleEpoch: 0, battleOpen: false,
+    gameMode: "practice", clearTimeout, MAX_HP: 2400, playSfx() {}, showScreen() {}, updateSkillUi() {},
+    escapeResultText: String, setResultScreen: title => { result = title; }, console,
+  });
+  vm.runInContext(read("game-online.js"), context);
+  handlers.onState({ phase: "complete", youSeat: 1, config: { mode: "race" },
+    players: [{ characterId: "ao" }, { characterId: "rin" }],
+    battle: { winnerSeat: 1, fighters: [{}, {}], events: [], startedAt: 1000, completedAt: 2000 } });
+  await nextTick();
+  assert.equal(result, "你獲勝！");
+  assert.equal(context.window.KanaBattleOnline.isActive(), true);
+  assert.ok(classes.has("online-battle"));
+  context.window.KanaBattleOnline.returnToLobby();
+  assert.deepEqual(ready, ["rin", false]);
+});
+
+test("battle music streams one track through interruptions and releases it between rounds", async () => {
+  const ctx = audioContext();
+  const players = [];
+  ctx.Audio = class {
+    constructor() { players.push(this); this.paused = true; }
+    setAttribute() {}
+    removeAttribute(name) { delete this[name]; }
+    load() {}
+    pause() { this.paused = true; }
+    async play() { this.paused = false; }
+  };
+  ctx.navigator = { userActivation: { isActive: true } };
+  ctx.battleOpen = true;
+  vm.runInContext(read("game-audio.js"), ctx);
+  vm.runInContext("preloadBattleSfx = async () => {}; unlockTtsPlayback = async () => true;", ctx);
+  for (let i = 0; i < 3; i++) {
+    const music = ctx.preloadBattleBgm();
+    try {
+      assert.equal(ctx.preloadBattleBgm(), music);
+      assert.equal(music.preload, "metadata");
+      assert.ok(music.loop);
+      await ctx.startBattleBgm();
+      assert.equal(music.volume, 0.12);
+      assert.equal(music.paused, false);
+      music.currentTime = 24;
+      ctx.document.hidden = true;
+      ctx.markAudioInterrupted();
+      ctx.keepBattleBgmAlive();
+      assert.ok(music.paused);
+      ctx.document.hidden = false;
+      await ctx.restoreBattleAudio();
+      assert.equal(music.paused, false);
+      assert.equal(music.currentTime, 24);
+    } finally { ctx.stopBattleBgm(); }
+    assert.ok(music.paused);
+    assert.equal(players.filter(p => p.src?.startsWith("assets/bgm/")).length, 0);
   }
 });

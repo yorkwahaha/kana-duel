@@ -63,3 +63,11 @@ test("content fixes: greetings, basketball and audio manifest categories", () =>
   const manifest = JSON.parse(read("assets/audio/questions/manifest.json"));
   for (const record of manifest.records) assert.equal(record.category, byId.get(record.id).category, record.id);
 });
+
+test("romaji clues exclude ambiguous distractors including long vowels", () => {
+  const { buildPool, romajiSequence } = load();
+  for (const [seq, invalid] of [[["み","ず"],"づ"], [["ク","ー"],"ウ"]]) {
+    const pool = buildPool(seq, 100, { romaji: romajiSequence(seq) });
+    assert.ok(!pool.some((p) => p.kana === invalid), invalid);
+  }
+});

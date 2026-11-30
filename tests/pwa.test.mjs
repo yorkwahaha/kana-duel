@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-function harness() {
+function harness(beforePut = async () => {}) {
   const stores = new Map();
   const listeners = new Map();
   const fetched = [];
@@ -17,7 +17,7 @@ function harness() {
       return {
         async addAll(keys) { for (const key of keys) store.set(absolute(key), new Response("shell")); },
         async match(key) { return store.get(absolute(key))?.clone(); },
-        async put(key, response) { store.set(absolute(key), response.clone()); },
+        async put(key, response) { await beforePut(); store.set(absolute(key), response.clone()); },
         async keys() { return [...store.keys()].map((url) => new Request(url)); },
         async delete(key) { return store.delete(absolute(key)); },
       };
@@ -32,7 +32,13 @@ function harness() {
   });
   vm.runInContext(fs.readFileSync(new URL("../service-worker.js", import.meta.url), "utf8"), context);
   const request = (url, mode = "cors") => ({ url: absolute(url), mode, method: "GET" });
-  return { context, listeners, stores, caches, fetched, request, setOffline: () => { offline = true; } };
+  function mediaFetch(url) {
+    const background = [];
+    let response;
+    listeners.get("fetch")({ request: request(url), respondWith(p) { response = p; }, waitUntil(p) { background.push(p); } });
+    return { response, background };
+  }
+  return { context, listeners, mediaFetch, stores, caches, fetched, request, setOffline: () => { offline = true; } };
 }
 
 test("PWA manifest uses relative scope and real PNGs of declared dimensions", () => {
@@ -80,8 +86,10 @@ test("API, credentials, video and cross-origin requests never enter caches", asy
 
 test("on-demand media cache is bounded and obsolete owned caches are removed", async () => {
   const h = harness();
-  for (let i = 0; i < 60; i++) await h.context.routeRequest(h.request(`assets/audio/questions/fish-92428785/q${i}.mp3`));
-  assert.ok([...h.stores.values()].reduce((size, store) => size + store.size, 0) <= 48);
+  const requests = Array.from({ length: 60 }, (_, i) => h.mediaFetch(`assets/audio/questions/fish-92428785/q${i}.mp3`));
+  await Promise.all(requests.map(r => r.response));
+  await Promise.all(requests.flatMap(r => r.background));
+  assert.equal([...h.stores.values()].reduce((size, store) => size + store.size, 0), 48);
   await h.caches.open("kana-duel-old-shell");
   await h.caches.open("unrelated-app-cache");
   let activate;
@@ -89,4 +97,18 @@ test("on-demand media cache is bounded and obsolete owned caches are removed", a
   await activate;
   assert.equal(h.stores.has("kana-duel-old-shell"), false);
   assert.equal(h.stores.has("unrelated-app-cache"), true);
+});
+
+test("media response is readable while its cache write is pending", async () => {
+  let release;
+  const h = harness(() => new Promise(resolve => { release = resolve; }));
+  const path = "assets/sfx/hit1.mp3";
+  const { response, background } = h.mediaFetch(path);
+  assert.equal(await (await response).text(), "network");
+  assert.equal(background.length, 1);
+  assert.equal([...h.stores.values()][0].size, 0);
+  release();
+  await Promise.all(background);
+  h.setOffline();
+  assert.equal(await (await h.mediaFetch(path).response).text(), "network");
 });

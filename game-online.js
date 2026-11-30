@@ -1,4 +1,4 @@
-/* global $, ALL_QUESTIONS, CHARACTERS, MAX_HP, battleModeIntroLabel, battleModeLabel, boards, categoryLabelOf, selectBattleQuestions */
+/* global $, ALL_QUESTIONS, CHARACTERS, MAX_HP, battleModeIntroLabel, battleModeLabel, boards, categoryLabelOf, selectBattleQuestions, shuffle, escapeResultText */
 /* global battleOpts:writable, battleDeck:writable, battleOpen:writable, battleEpoch:writable */
 /* global battleStartedAt:writable, charge:writable, combo:writable, gaugeHits:writable, hp:writable, showAnswerGain */
 /* global attackBoost:writable, blockReady:writable, dodgeChance:writable, mistakeGuardReady:writable, reflectReady:writable, regenState:writable */
@@ -71,12 +71,7 @@
   }
 
   function deckForConfig(config) {
-    const list = selectBattleQuestions(config).slice();
-    for (let i = list.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [list[i], list[j]] = [list[j], list[i]];
-    }
-    return list.map((q) => ({ id: q.id }));
+    return shuffle(selectBattleQuestions(config)).map((q) => ({ id: q.id }));
   }
 
   function questionById(id) {
@@ -131,7 +126,6 @@
       if (code) $("online-code-input").value = code.toUpperCase();
       $("online-code-input").disabled = inviteMode;
     }
-    $("btn-online-invite-exit")?.classList.toggle("hidden", !inviteMode);
     if (inviteMode) stopCharacterSelectBgm();
   }
 
@@ -148,13 +142,13 @@
     const host = room.youSeat === room.hostSeat;
     const settings = ["online-mode", "online-category", "online-maxlen", "online-script", "online-distractors"];
     settings.forEach((id) => { if ($(id)) $(id).disabled = !host || room.phase !== "lobby"; });
-    if (document.activeElement?.closest?.(".online-settings") == null) {
-      if ($("online-mode")) $("online-mode").value = room.config.mode;
-      if ($("online-category")) $("online-category").value = room.config.category || "all";
-      if ($("online-maxlen")) $("online-maxlen").value = String(room.config.maxLen);
-      if ($("online-script")) $("online-script").value = room.config.script;
-      if ($("online-distractors")) $("online-distractors").checked = room.config.distractors;
-    }
+    if ($("online-mode")) $("online-mode").value = room.config.mode;
+    if ($("online-category")) $("online-category").value = room.config.category || "all";
+    if ($("online-maxlen")) $("online-maxlen").value = String(room.config.maxLen);
+    if ($("online-script")) $("online-script").value = room.config.script;
+    if ($("online-distractors")) $("online-distractors").checked = room.config.distractors;
+    const count = selectBattleQuestions(room.config).length;
+    if ($("online-question-count")) $("online-question-count").textContent = count + (count < 2 ? " 題，請房主調整篩選（至少 2 題）" : " 題");
     const distractorOption = $("online-distractors");
     if (distractorOption && room.config.mode === "listen") {
       distractorOption.checked = true;
@@ -168,7 +162,7 @@
         const character = characterById(player.characterId, seat);
         const playerLabel = `${player.name}${seat === room.hostSeat ? "（房主）" : ""}`;
         const status = player.connected ? (player.ready ? "✓ 已準備" : "選角中") : "重新連線中";
-        return `<div class="online-player${player.ready ? " ready" : ""}"><img src="${escapeHtml(character?.image || "assets/characters/ao.webp")}" alt="" /><div><strong>${escapeHtml(playerLabel)}</strong><span>${escapeHtml(character?.name || "未選角")}</span><span>${status}</span></div></div>`;
+        return `<div class="online-player${player.ready ? " ready" : ""}"><img src="${escapeResultText(character?.image || "assets/characters/ao.webp")}" alt="" /><div><strong>${escapeResultText(playerLabel)}</strong><span>${escapeResultText(character?.name || "未選角")}</span><span>${status}</span></div></div>`;
       }).join("");
     }
     const mine = localPlayer();
@@ -180,7 +174,7 @@
     });
     const ready = $("btn-online-ready");
     if (ready) {
-      ready.disabled = connectionStatus !== "connected" || !remotePlayer();
+      ready.disabled = connectionStatus !== "connected" || !remotePlayer() || (!mine?.ready && count < 2);
       ready.textContent = mine?.ready ? "取消準備" : "準備";
     }
     const note = $("online-note");
@@ -190,10 +184,6 @@
       else if (mine?.ready && !remotePlayer().ready) note.textContent = "你已準備，等待對手。";
       else note.textContent = host ? "你是房主，可調整規則；雙方準備後自動開戰。" : "規則由房主設定；選好角色後按準備。";
     }
-  }
-
-  function escapeHtml(value) {
-    return String(value || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   }
 
   function setSubmitPending(pending) {
@@ -672,9 +662,10 @@
     overlay.classList.toggle("hidden", !show);
   }
 
-  async function finishOnlineBattle() {
-    if (battleResultShown || !room?.battle) return;
+  async function finishOnlineBattle(playOutro) {
+    if (battleResultShown || room?.phase !== "complete" || !room.battle) return;
     battleResultShown = true;
+    const epoch = ++battleEpoch;
     const draw = room.battle.winnerSeat == null;
     const won = !draw && room.battle.winnerSeat === localSeat();
     const mine = room.battle.fighters[localSeat()];
@@ -686,7 +677,7 @@
         : fighter.bestAnswerMs;
       return Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} 秒` : "—";
     };
-    const statRow = (label, mineValue, foeValue) => `<tr><th scope="row" class="stat-label">${label}</th><td class="stat-mine">${escapeHtml(String(mineValue))}</td><td class="stat-foe">${escapeHtml(String(foeValue))}</td></tr>`;
+    const statRow = (label, mineValue, foeValue) => `<tr><th scope="row" class="stat-label">${label}</th><td class="stat-mine">${escapeResultText(String(mineValue))}</td><td class="stat-foe">${escapeResultText(String(foeValue))}</td></tr>`;
     const resultRows = [
       '<colgroup><col class="result-col-label"><col class="result-col-p1"><col class="result-col-p2"></colgroup><thead><tr><th scope="col"><span class="sr-only">項目</span></th><th scope="col" class="stat-mine">你</th><th scope="col" class="stat-foe">對手</th></tr></thead><tbody>',
       statRow("最大連段", mine.maxCombo, foe.maxCombo),
@@ -695,19 +686,19 @@
       statRow("錯誤次數", mine.mistakes || 0, foe.mistakes || 0),
       "</tbody>",
     ].join("");
-    if (!draw) {
+    if (playOutro && !draw) {
       try {
         await playBattleDefeatOutro(won ? 2 : 1, won ? 1 : 2);
       } catch (error) {
         console.error("Online defeat outro failed", error);
       }
-    } else {
+    } else if (playOutro) {
       battleOpen = false;
       stopBattleBgm();
       showCombo("DOUBLE KO", "lg");
       await wait(prefersReducedMotion() ? 300 : 800);
     }
-    document.querySelectorAll(".btn-again-home").forEach((button) => { button.textContent = "離開對戰"; });
+    if (epoch !== battleEpoch || room?.phase !== "complete") return;
     document.querySelectorAll(".btn-again").forEach((button) => { button.textContent = "準備再戰"; });
     setResultScreen(
       draw ? "平手！" : (room.lastEvent?.type === "forfeit"
@@ -750,11 +741,25 @@
         pauseOverlay(!room.players.every((player) => player?.connected));
       }
     } else if (room.phase === "complete") {
-      if (firstSnapshot) lastEventId = Math.max(lastEventId, initialSeenEventId(room));
-      if (room.battle) syncBattleState();
+      if (!active) {
+        if (battleIntroPending) clearOnlineBattleIntro();
+        active = true;
+        gameMode = "online";
+        pendingCharacterId = localPlayer()?.characterId || "ao";
+        document.body.classList.add("online-battle");
+        lastEventId = initialSeenEventId(room);
+        pauseOverlay(false);
+        void finishOnlineBattle(false);
+        return;
+      }
+      if (battleResultShown) return;
+      syncBattleState();
       renderPendingEvents();
       pauseOverlay(false);
-      Promise.resolve(attackQueue).then(() => finishOnlineBattle()).catch((error) => {
+      const epoch = battleEpoch;
+      Promise.resolve(attackQueue).then(() => {
+        if (epoch === battleEpoch) return finishOnlineBattle(true);
+      }).catch((error) => {
         console.error("Online battle completion failed", error);
       });
     } else {
@@ -762,6 +767,7 @@
         setSubmitPending(false);
         active = false;
         battleOpen = false;
+        battleResultShown = false;
         battleEpoch += 1;
         stopBattleClock();
         stopBattleBgm();
@@ -791,7 +797,6 @@
     document.body.classList.remove("online-battle");
     $("board2")?.removeAttribute("aria-hidden");
     $("online-opponent-status")?.remove();
-    document.querySelectorAll(".btn-again-home").forEach((button) => { button.textContent = "回到角色選擇"; });
     document.querySelectorAll(".btn-again").forEach((button) => { button.textContent = "再玩一次"; });
     $("online-lobby")?.classList.add("hidden");
     $("online-entry")?.classList.remove("hidden");
@@ -818,6 +823,10 @@
     },
     onError(error) {
       setSubmitPending(false);
+      if (error.code === "SESSION_REPLACED") {
+        leaveRoom();
+        enterOnline();
+      }
       if (error.code === "CHARACTER_TAKEN") {
         const mine = localPlayer()?.characterId;
         const taken = remotePlayer()?.characterId;
@@ -830,7 +839,7 @@
 
   const characterSelect = $("online-character");
   if (characterSelect) {
-    characterSelect.innerHTML = CHARACTERS.map((character) => `<option value="${character.id}">${escapeHtml(character.name)} · ${escapeHtml(character.active?.label || character.title)}</option>`).join("");
+    characterSelect.innerHTML = CHARACTERS.map((character) => `<option value="${character.id}">${escapeResultText(character.name)} · ${escapeResultText(character.active?.label || character.title)}</option>`).join("");
     characterSelect.addEventListener("change", () => {
       startCharacterSelectBgm().catch(() => {});
       playSfx("sfx_click", 0.3);
@@ -879,7 +888,14 @@
     $(id)?.addEventListener("change", () => {
       if (!room || room.youSeat !== room.hostSeat || room.phase !== "lobby") return;
       const config = configFromUi();
-      client.configure(config, deckForConfig(config));
+      const deck = deckForConfig(config);
+      if (deck.length < 2) {
+        renderLobby();
+        setError("此組合有 " + deck.length + " 題，線上對戰至少需要 2 題。已還原房間設定。");
+        return;
+      }
+      setError("");
+      if (!client.configure(config, deck)) renderLobby();
     });
   });
   $("online-code-input")?.addEventListener("input", (event) => {
@@ -924,9 +940,7 @@
     returnToLobby() {
       setSubmitPending(false);
       if (!room) return leaveRoom();
-      battleResultShown = false;
-      client.ready(pendingCharacterId || $("online-character")?.value || localPlayer()?.characterId || "ao", false);
-      showScreen("online");
+      client.ready(pendingCharacterId || localPlayer()?.characterId || "ao", false);
     },
     replayQuestion() {
       const q = questionById(room?.currentQuestionId);

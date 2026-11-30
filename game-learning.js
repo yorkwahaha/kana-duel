@@ -3,7 +3,7 @@
 window.KanaLearning = (() => {
   const KEY = "kana-learning-v1";
   const defaults = { bgm: 1, sfx: 1, voice: 1, speed: 1, hints: true };
-  const knownIds = new Set((window.KANA_QUESTIONS || []).map((q) => q.id));
+  const questionsById = new Map((window.KANA_QUESTIONS || []).map(q => [q.id, q]));
   const localDay = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const validDay = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && localDay(new Date(`${value}T12:00:00`)) === value;
@@ -41,9 +41,14 @@ window.KanaLearning = (() => {
       const correct = Math.min(attempts, count(value.correct));
       data.days[day] = { attempts, correct, maxStreak: Math.min(correct, count(value.maxStreak)), totalMs: count(value.totalMs, 864000000) };
     }
-    for (const id of Object.keys(raw.wrong || {}).filter((id) => knownIds.has(id))) {
+    for (const id of Object.keys(raw.wrong || {}).filter((id) => questionsById.has(id))) {
       const value = raw.wrong[id];
       if (value && validDay(value.due)) data.wrong[id] = { due: value.due, level: count(value.level, 4) };
+    }
+    const prefix = raw.dailyPrefix;
+    if (validDay(prefix?.end) && Number.isSafeInteger(prefix.length) && prefix.length > 0
+        && Array.isArray(raw.daily) && raw.daily.every(day => !validDay(day) || prefix.end < day)) {
+      data.dailyPrefix = { end: prefix.end, length: prefix.length };
     }
     data.daily = Array.isArray(raw.daily) ? [...new Set(raw.daily.filter(validDay))].sort().slice(-90) : [];
     return data;
@@ -60,13 +65,17 @@ window.KanaLearning = (() => {
   let storageAvailable = true;
   function save() {
     for (const day of Object.keys(data.days).sort().slice(0, -90)) delete data.days[day];
-    data.daily = data.daily.sort().slice(-90);
+    data.daily.sort();
+    for (const day of data.daily.splice(0, Math.max(0, data.daily.length - 90))) {
+      const prior = data.dailyPrefix;
+      data.dailyPrefix = { end: day, length: prior?.end === shiftDay(day, -1) ? prior.length + 1 : 1 };
+    }
     try { window.localStorage.setItem(KEY, JSON.stringify(data)); storageAvailable = true; }
     catch { storageAvailable = false; }
     refresh();
   }
   function recordAttempt(id, correct, ms = 0, day = localDay()) {
-    if (!knownIds.has(id) || !validDay(day)) return;
+    if (!questionsById.has(id) || !validDay(day)) return;
     reload();
     const stat = data.days[day] ||= { attempts: 0, correct: 0, maxStreak: 0, totalMs: 0 };
     stat.attempts += 1;
@@ -95,12 +104,12 @@ window.KanaLearning = (() => {
       for (const char of `${day}:${id}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
       return hash >>> 0;
     };
-    return [...knownIds].sort((a, b) => score(a) - score(b) || a.localeCompare(b)).slice(0, 10);
+    return [...questionsById.keys()].sort((a, b) => score(a) - score(b) || a.localeCompare(b)).slice(0, 10);
   }
   function completeDaily(day = localDay()) {
     if (!validDay(day)) return;
     reload();
-    if (data.daily.includes(day)) return;
+    if (day <= (data.dailyPrefix?.end || "") || data.daily.includes(day)) return;
     data.daily.push(day);
     save();
   }
@@ -111,6 +120,7 @@ window.KanaLearning = (() => {
     let dailyStreak = 0;
     let cursor = data.daily.includes(day) ? day : shiftDay(day, -1);
     while (data.daily.includes(cursor)) { dailyStreak += 1; cursor = shiftDay(cursor, -1); }
+    if (data.dailyPrefix?.end === cursor) dailyStreak += data.dailyPrefix.length;
     return { attempts: total("attempts"), correct: total("correct"), maxStreak: Math.max(0, ...stats.map((stat) => stat.maxStreak)),
       averageMs: total("correct") ? total("totalMs") / total("correct") : null,
       dailyStreak, dailyComplete: data.daily.includes(day), wrongCount: Object.keys(data.wrong).length, due: dueIds(day).length };
@@ -121,6 +131,7 @@ window.KanaLearning = (() => {
     const stats = summary();
     const accuracy = stats.attempts ? `${Math.round(stats.correct / stats.attempts * 100)}%` : "—";
     home.textContent = stats.attempts ? `近 7 日 ${accuracy} · 待複習 ${stats.due} 詞` : "每天十詞，讓假名成為你的力量";
+    if (!document.getElementById("learning-dialog")?.open) return;
     const detail = document.getElementById("learning-stats");
     if (detail) {
       for (const [id, value] of Object.entries({ "learn-accuracy": accuracy, "learn-streak": `${stats.maxStreak} 題`,
@@ -137,9 +148,8 @@ window.KanaLearning = (() => {
     const list = document.getElementById("learning-wrong-list");
     if (list) {
       list.replaceChildren();
-      const bank = window.KANA_QUESTIONS || [];
       for (const id of Object.keys(data.wrong).sort((a, b) => data.wrong[a].due.localeCompare(data.wrong[b].due))) {
-        const q = bank.find((q) => q.id === id);
+        const q = questionsById.get(id);
         const item = document.createElement("li");
         item.textContent = `${q.zh} · ${q.kanaSequence?.join("") || q.displayName || id} · ${data.wrong[id].due} 複習`;
         list.appendChild(item);
@@ -149,7 +159,7 @@ window.KanaLearning = (() => {
   function init() {
     const get = (id) => document.getElementById(id);
     if (!get("learning-dialog")) return;
-    get("btn-learning").addEventListener("click", () => { refresh(); get("learning-dialog").showModal(); });
+    get("btn-learning").addEventListener("click", () => { get("learning-dialog").showModal(); refresh(); });
     get("btn-settings").addEventListener("click", () => {
       for (const key of Object.keys(defaults)) {
         const control = get(`setting-${key}`);
