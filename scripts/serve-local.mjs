@@ -5,7 +5,7 @@ import { URL } from "node:url";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const HOST = "127.0.0.1";
-const PORT = 8001;
+const PORT = Number(process.argv[2] ?? 8001);
 const LOCAL_CONNECT = " http://127.0.0.1:8787 ws://127.0.0.1:8787";
 const MIME = {
   ".css": "text/css; charset=utf-8",
@@ -31,7 +31,7 @@ function localHtml(buffer) {
   );
 }
 
-http.createServer(async (request, response) => {
+const server = http.createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, `http://${HOST}:${PORT}`).pathname);
     const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
@@ -53,5 +53,5 @@ http.createServer(async (request, response) => {
     response.end(injectFailed ? "CSP marker missing; local Worker address was not injected" : "Not found");
   }
 }).listen(PORT, HOST, () => {
-  process.stdout.write(`Kana Voice Match: http://${HOST}:${PORT}\n`);
+  process.stdout.write(`Kana Voice Match: http://${HOST}:${server.address().port}\n`);
 });
