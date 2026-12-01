@@ -11,6 +11,7 @@ import {
   createRoomState,
   joinRoom,
   leaveRoom,
+  migrateRetiredQuestions,
   nextTimedEffectAt,
   publicRoomState,
   roomExpired,
@@ -25,6 +26,26 @@ import {
 test("player names remove control and bidi override characters", () => {
   assert.equal(sanitizePlayerName("  York\n\u202E（房主）  "), "York （房主）");
   assert.equal([...sanitizePlayerName("😀".repeat(20))].length, 16);
+});
+
+test("upgrading a listening room preserves fighters and schedules the next published cue once", () => {
+  const room = createPlayingRoom("listen");
+  room.deck.splice(1, 0, { id: "goku", answer: ["ご", "く", "う"] });
+  room.battle.sharedQi = 1;
+  room.battle.fighters[0].hp = 1320;
+  room.battle.listenCue.questionId = "goku";
+  assert.equal(migrateRetiredQuestions(room, 5000), true);
+  assert.equal(publicRoomState(room, 0).currentQuestionId, "inu");
+  assert.equal(room.battle.fighters[0].hp, 1320);
+  assert.equal(room.battle.listenCue.questionId, "inu");
+  assert.equal(migrateRetiredQuestions(room, 5001), false);
+});
+
+test("older clients can send their complete mixed deck but cannot add an unknown or omit a valid question", () => {
+  const oldDeck = [...globalThis.KANA_QUESTIONS, { id: "goku" }];
+  assert.equal(sanitizeDeck(oldDeck).length, globalThis.KANA_QUESTIONS.length);
+  assert.throws(() => sanitizeDeck(oldDeck.slice(1)), /INVALID_DECK/);
+  assert.throws(() => sanitizeDeck([...oldDeck, { id: "unknown" }]), /INVALID_DECK/);
 });
 
 test("rejected lobby updates do not mutate authoritative state", () => {

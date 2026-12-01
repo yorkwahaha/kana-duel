@@ -15,7 +15,15 @@ const LISTEN_SLOWEST_PLAYBACK_RATE = 0.75; // the slowest playback setting in in
 const LISTEN_AUDIO_END_PADDING_MS = 100;
 const LISTEN_UNKNOWN_AUDIO_MS = 2200; // conservative fallback if a new question lacks approved MP3
 const VALID_CHARACTERS = new Set(["ao", "rin", "ya", "go", "ran", "gen", "sho", "yo"]);
-const VALID_CATEGORIES = new Set(["all", "daily", "action", "school_work", "food", "household", "clothing", "health", "places_transport", "shopping_numbers", "time_nature", "animals", "description", "loanword", "anime", "fantasy_battle"]);
+const VALID_CATEGORIES = new Set(globalThis.KANA_CATEGORY_OPTIONS.map(option => option.value));
+// Older Pages tabs still include these IDs in otherwise complete decks.
+const RETIRED_IDS = new Set([
+  "goku", "domain", "naruto", "luffy", "ichigo", "tanjiro", "nezuko", "vegeta",
+  "pikachu", "totoro", "eren", "mikasa", "levi", "saitama", "midoriya", "bakugo",
+  "rem", "asuna", "kirito", "kamehameha", "rasengan", "chidori", "bankai", "getsuga",
+  "finalflash", "spiritbomb", "sharingan", "susanoo", "amaterasu", "hijutsu",
+  "mizunokokyu", "hinokami", "oneforall", "gumgum", "gearsecond", "blackflash", "hollowpurple", "infinitevoid",
+]);
 const CANONICAL_QUESTIONS = new Map(
   (globalThis.KANA_QUESTIONS || []).map((question) => [question.id, question]),
 );
@@ -95,9 +103,10 @@ export function sanitizeDeck(input, configInput = {}) {
   }
   const config = sanitizeConfig(configInput);
   const allowedIds = new Set(questionsForConfig(config).map((question) => question.id));
-  if (input.length !== allowedIds.size) throw new Error("INVALID_DECK");
+  const current = input.filter(entry => !RETIRED_IDS.has(entry?.id));
+  if (current.length < 2 || current.length !== allowedIds.size) throw new Error("INVALID_DECK");
   const seen = new Set();
-  return input.map((entry) => {
+  return current.map((entry) => {
     const id = cleanText(entry?.id, 80);
     const canonical = CANONICAL_QUESTIONS.get(id);
     const answer = canonical?.kanaSequence?.map((part) => cleanText(part, 8)).filter(Boolean).slice(0, 16) || [];
@@ -105,6 +114,38 @@ export function sanitizeDeck(input, configInput = {}) {
     seen.add(id);
     return { id, answer };
   });
+}
+
+export function migrateRetiredQuestions(room, now = Date.now()) {
+  if (!room?.deck.some(q => RETIRED_IDS.has(q.id))) return false;
+  const oldDeck = room.deck;
+  room.config = sanitizeConfig(room.config);
+  let next = oldDeck.filter(q => !RETIRED_IDS.has(q.id));
+  if (next.length < 2) {
+    if (questionsForConfig(room.config).length < 2) room.config = sanitizeConfig({ mode: room.config.mode });
+    next = sanitizeDeck(questionsForConfig(room.config), room.config);
+  }
+  // Retain the current word (or the next surviving one) at each player's position.
+  function nextIndex(index) {
+    const start = index % oldDeck.length;
+    for (let i = 0; i < oldDeck.length; i++) {
+      const id = oldDeck[(start + i) % oldDeck.length].id;
+      const position = next.findIndex(q => q.id === id);
+      if (position >= 0) return Math.floor((index + i) / oldDeck.length) * next.length + position;
+    }
+    return 0;
+  }
+  room.deck = next;
+  if (room.phase === "playing") {
+    room.battle.sharedQi = nextIndex(room.battle.sharedQi);
+    for (const fighter of room.battle.fighters) fighter.qi = nextIndex(fighter.qi);
+    if (room.config.mode === "listen" && room.battle.listenCue?.questionId !== questionAt(room, 0).id) {
+      scheduleListenCue(room, now, LISTEN_NEXT_LEAD_MS);
+    }
+  }
+  // An upgrade is not player activity; retain the original room expiry.
+  bump(room, room.lastActiveAt);
+  return true;
 }
 
 function bump(room, now = Date.now(), submittingSeat = null) {

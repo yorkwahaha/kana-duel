@@ -301,6 +301,26 @@ async function loadQuestionAudioManifest() {
   if (!manifest) questionAudioManifestPromise = null;
   return manifest;
 }
+
+async function cachedQuestionAudioIds() {
+  const ids = new Set(questionAudioBufferCache.keys());
+  try {
+    const storage = window.caches;
+    if (!storage) return ids;
+    const manifest = await loadQuestionAudioManifest();
+    if (!manifest) return ids;
+    const byUrl = new Map([...manifest.values()].map(record => [new URL(record.file, document.baseURI).href, record.id]));
+    for (const name of await storage.keys()) {
+      if (!name.startsWith("kana-duel-") || !name.endsWith("-media")) continue;
+      const media = await storage.open(name);
+      for (const request of await media.keys()) {
+        const id = byUrl.get(request.url);
+        if (id) ids.add(id);
+      }
+    }
+  } catch { /* Storage may be unavailable in private browsing. */ }
+  return ids;
+}
 async function prepareQuestionAudio(question) {
   if (!question?.id) return null;
   if (questionAudioBufferCache.has(question.id)) {

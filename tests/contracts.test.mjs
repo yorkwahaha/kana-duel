@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,12 +30,13 @@ function loadContentData() {
 
 test("question bank keeps valid, unique, playable entries", () => {
   const { ALL_QUESTIONS, KANA_ROMAJI } = loadContentData();
-  assert.equal(ALL_QUESTIONS.length, 380, `expected the reviewed 380-question bank, got ${ALL_QUESTIONS.length}`);
+  assert.equal(ALL_QUESTIONS.length, 342);
   assert.equal(new Set(ALL_QUESTIONS.map((q) => q.id)).size, ALL_QUESTIONS.length, "question ids must be unique");
 
   for (const q of ALL_QUESTIONS) {
     assert.ok(q.displayName, `${q.id}: displayName is required`);
     assert.ok(q.speakText, `${q.id}: speakText is required`);
+    assert.equal(q.speakText, q.kanaSequence.join(""), q.id);
     assert.ok(q.kanaSequence.length >= 1 && q.kanaSequence.length <= 16, `${q.id}: kana length must be 1..16`);
     for (const kana of q.kanaSequence) {
       assert.ok(KANA_ROMAJI[kana], `${q.id}: missing romaji mapping for ${kana}`);
@@ -53,7 +55,7 @@ test("Chinese-to-Japanese race uses only questions with Traditional Chinese prom
   assert.equal(questions.length, ALL_QUESTIONS.length);
   assert.equal(selectBattleQuestions({ mode: "zh-race", category: "animals", maxLen: 4, script: "kata" }).length, 0);
   assert.ok(questions.every((question) => typeof question.zh === "string" && question.zh.trim()));
-  assert.equal(questions.some((question) => question.id === "domain"), true);
+  assert.ok(questions.every((q) => q.contentType === "vocab" && q.category !== "anime"));
 });
 
 test("approved Fish Audio pack covers every question exactly once", () => {
@@ -74,6 +76,7 @@ test("approved Fish Audio pack covers every question exactly once", () => {
       || (audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0);
     assert.equal(isMp3, true, `${record.id}: invalid MP3`);
     assert.equal(audio.length, record.bytes, `${record.id}: byte count mismatch`);
+    assert.equal(createHash("sha256").update(audio).digest("hex"), record.sha256, record.id);
     totalBytes += audio.length;
   }
   assert.equal(totalBytes, manifest.totalBytes);
@@ -97,9 +100,8 @@ test("reviewed bank removes obscure names and provides categorized learning vari
   assert.equal(ALL_QUESTIONS.find((q) => q.id === "ramen")?.category, "food");
   assert.equal(ALL_QUESTIONS.find((q) => q.id === "haru")?.category, "time_nature");
   assert.ok(ALL_QUESTIONS.every((q) => q.zh), "every question must support Chinese-to-Japanese mode");
-  assert.equal(ALL_QUESTIONS.find((q) => q.id === "oneforall")?.zh, "我為人人（One For All）");
+  assert.ok(!ALL_QUESTIONS.some((q) => ["goku", "oneforall", "mizunokokyu"].includes(q.id)));
   assert.equal(ALL_QUESTIONS.some((q) => q.id === "omoiyari"), false, "stale water-breathing id must stay removed");
-  assert.equal(ALL_QUESTIONS.find((q) => q.id === "mizunokokyu")?.speakText, "みずのこきゅう");
 });
 
 test("all referenced local media exist except explicitly deferred audio", () => {

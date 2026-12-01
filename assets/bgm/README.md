@@ -8,11 +8,13 @@
 
 # 戰鬥 BGM
 
-請將三首音檔放到此資料夾，檔名需為：
+正式版使用三首 BGMer 戰鬥配樂，以下按 OGG 內嵌的曲名與作者核對。
 
-- `battle-1.ogg`
-- `battle-2.ogg`
-- `battle-3.ogg`
+- `battle-1.ogg`　[荒波の海戦](https://bgmer.net/music/451/)
+- `battle-2.ogg`　[爆発寸前！](https://bgmer.net/music/148/)
+- `battle-3.ogg`　[ハードパンチャー](https://bgmer.net/music/033/)
+
+本遊戲將曲目用於戰鬥背景音樂。[BGMer 使用條款](https://bgmer.net/terms/)
 
 格式建議：Opus in Ogg、約 96 kbps（體積小、聽感接近原 192k MP3）。
 

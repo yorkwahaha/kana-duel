@@ -8,51 +8,6 @@
 const target = typeof window === "undefined" ? globalThis : window;
 target.KANA_QUESTIONS = [
 
-  // —— 示範保留 ——
-  { id: "goku", contentType: "character", displayName: "孫悟空", kanaSequence: ["ご", "く", "う"], kanji: "孫悟空", zh: "孫悟空", speakText: "ごくう", tags: ["角色", "入門"] },
-  { id: "domain", contentType: "skill", displayName: "領域展開", kanaSequence: ["りょ", "う", "い", "き", "て", "ん", "か", "い"], kanji: "領域展開", zh: "領域展開", speakText: "りょういきてんかい", castSpeakText: "りょういきてんかい！", castSubtitle: "領域展開", tags: ["招式", "拗音"] },
-
-  // —— 角色名 ——
-  { id: "naruto", contentType: "character", displayName: "ナルト", kanaSequence: ["ナ", "ル", "ト"], zh: "鳴人", speakText: "ナルト", tags: ["角色", "片仮名"] },
-  { id: "luffy", contentType: "character", displayName: "ルフィ", kanaSequence: ["ル", "フィ"], zh: "魯夫", speakText: "ルフィ", tags: ["角色", "拗音"] },
-  { id: "ichigo", contentType: "character", displayName: "いちご", kanaSequence: ["い", "ち", "ご"], kanji: "一護", zh: "一護", speakText: "いちご", tags: ["角色"] },
-  { id: "tanjiro", contentType: "character", displayName: "たんじろう", kanaSequence: ["た", "ん", "じ", "ろ", "う"], kanji: "炭治郎", zh: "炭治郎", speakText: "たんじろう", tags: ["角色"] },
-  { id: "nezuko", contentType: "character", displayName: "ねずこ", kanaSequence: ["ね", "ず", "こ"], kanji: "禰豆子", zh: "禰豆子", speakText: "ねずこ", tags: ["角色"] },
-  { id: "vegeta", contentType: "character", displayName: "ベジータ", kanaSequence: ["ベ", "ジ", "ー", "タ"], zh: "貝吉塔", speakText: "ベジータ", tags: ["角色", "長音"] },
-  { id: "pikachu", contentType: "character", displayName: "ピカチュウ", kanaSequence: ["ピ", "カ", "チュ", "ウ"], zh: "皮卡丘", speakText: "ピカチュウ", tags: ["角色", "拗音"] },
-  { id: "totoro", contentType: "character", displayName: "トトロ", kanaSequence: ["ト", "ト", "ロ"], zh: "龍貓", speakText: "トトロ", tags: ["角色"] },
-  { id: "eren", contentType: "character", displayName: "エレン", kanaSequence: ["エ", "レ", "ン"], zh: "艾連", speakText: "エレン", tags: ["角色"] },
-  { id: "mikasa", contentType: "character", displayName: "ミカサ", kanaSequence: ["ミ", "カ", "サ"], zh: "米卡莎", speakText: "ミカサ", tags: ["角色"] },
-  { id: "levi", contentType: "character", displayName: "リヴァイ", kanaSequence: ["リ", "ヴァ", "イ"], zh: "里維", speakText: "リヴァイ", tags: ["角色"] },
-  { id: "saitama", contentType: "character", displayName: "サイタマ", kanaSequence: ["サ", "イ", "タ", "マ"], zh: "埼玉", speakText: "サイタマ", tags: ["角色"] },
-  { id: "midoriya", contentType: "character", displayName: "みどりや", kanaSequence: ["み", "ど", "り", "や"], kanji: "緑谷", zh: "綠谷", speakText: "みどりや", tags: ["角色"] },
-  { id: "bakugo", contentType: "character", displayName: "ばくごう", kanaSequence: ["ば", "く", "ご", "う"], kanji: "爆豪", zh: "爆豪", speakText: "ばくごう", tags: ["角色"] },
-  { id: "rem", contentType: "character", displayName: "レム", kanaSequence: ["レ", "ム"], zh: "雷姆", speakText: "レム", tags: ["角色", "入門"] },
-  { id: "asuna", contentType: "character", displayName: "アスナ", kanaSequence: ["ア", "ス", "ナ"], zh: "亞絲娜", speakText: "アスナ", tags: ["角色"] },
-  { id: "kirito", contentType: "character", displayName: "キリト", kanaSequence: ["キ", "リ", "ト"], zh: "桐人", speakText: "キリト", tags: ["角色"] },
-
-  // —— 招式名 ——
-  { id: "kamehameha", contentType: "skill", displayName: "かめはめ波", kanaSequence: ["か", "め", "は", "め", "は"], kanji: "かめはめ波", zh: "龜派氣功", speakText: "かめはめは", castSpeakText: "かめはめはー！", castSubtitle: "かめはめ波", tags: ["招式"] },
-  { id: "rasengan", contentType: "skill", displayName: "螺旋丸", kanaSequence: ["ら", "せ", "ん", "が", "ん"], kanji: "螺旋丸", zh: "螺旋丸", speakText: "らせんがん", castSpeakText: "らせんがん！", castSubtitle: "螺旋丸", tags: ["招式"] },
-  { id: "chidori", contentType: "skill", displayName: "千鳥", kanaSequence: ["ち", "ど", "り"], kanji: "千鳥", zh: "千鳥", speakText: "ちどり", castSpeakText: "ちどり！", castSubtitle: "千鳥", tags: ["招式"] },
-  { id: "bankai", contentType: "skill", displayName: "卍解", kanaSequence: ["ば", "ん", "か", "い"], kanji: "卍解", zh: "卍解", speakText: "ばんかい", castSpeakText: "ばんかい！", castSubtitle: "卍解", tags: ["招式"] },
-  { id: "getsuga", contentType: "skill", displayName: "月牙天衝", kanaSequence: ["げ", "つ", "が", "て", "ん", "しょ", "う"], kanji: "月牙天衝", zh: "月牙天衝", speakText: "げつがてんしょう", castSpeakText: "げつがてんしょう！", castSubtitle: "月牙天衝", tags: ["招式"] },
-  { id: "finalflash", contentType: "skill", displayName: "ファイナルフラッシュ", kanaSequence: ["ファ", "イ", "ナ", "ル", "フ", "ラ", "ッ", "シュ"], zh: "終極閃光", speakText: "ファイナルフラッシュ", castSpeakText: "ファイナルフラッシュ！", castSubtitle: "ファイナルフラッシュ", tags: ["招式", "片仮名"] },
-  { id: "spiritbomb", contentType: "skill", displayName: "元気玉", kanaSequence: ["げ", "ん", "き", "だ", "ま"], kanji: "元気玉", zh: "元氣彈", speakText: "げんきだま", castSpeakText: "げんきだま！", castSubtitle: "元気玉", tags: ["招式"] },
-  { id: "sharingan", contentType: "skill", displayName: "写輪眼", kanaSequence: ["しゃ", "り", "ん", "が", "ん"], kanji: "写輪眼", zh: "寫輪眼", speakText: "しゃりんがん", castSpeakText: "しゃりんがん！", castSubtitle: "写輪眼", tags: ["招式", "拗音"] },
-  { id: "susanoo", contentType: "skill", displayName: "須佐能乎", kanaSequence: ["す", "さ", "の", "お"], kanji: "須佐能乎", zh: "須佐能乎", speakText: "すさのお", castSpeakText: "すさのお！", castSubtitle: "須佐能乎", tags: ["招式"] },
-  { id: "amaterasu", contentType: "skill", displayName: "天照", kanaSequence: ["あ", "ま", "て", "ら", "す"], kanji: "天照", zh: "天照", speakText: "あまてらす", castSpeakText: "あまてらす！", castSubtitle: "天照", tags: ["招式"] },
-  // id 沿用舊名 hijutsu（音檔、時長表與學習紀錄皆以此 id 對應），內容為「影分身の術」。
-  { id: "hijutsu", contentType: "skill", displayName: "影分身の術", kanaSequence: ["か", "げ", "ぶ", "ん", "し", "ん", "の", "じゅ", "つ"], kanji: "影分身の術", zh: "影分身之術", speakText: "かげぶんしんのじゅつ", castSpeakText: "かげぶんしんのじゅつ！", castSubtitle: "影分身の術", tags: ["招式"] },
-  { id: "mizunokokyu", contentType: "skill", displayName: "水の呼吸", kanaSequence: ["み", "ず", "の", "こ", "きゅ", "う"], kanji: "水の呼吸", zh: "水之呼吸", speakText: "みずのこきゅう", castSpeakText: "みずのこきゅう！", castSubtitle: "水の呼吸", tags: ["招式", "拗音"] },
-  { id: "hinokami", contentType: "skill", displayName: "ヒノカミ神楽", kanaSequence: ["ヒ", "ノ", "カ", "ミ", "か", "ぐ", "ら"], kanji: "ヒノカミ神楽", zh: "火之神神樂", speakText: "ヒノカミかぐら", castSpeakText: "ヒノカミかぐら！", castSubtitle: "ヒノカミ神楽", tags: ["招式"] },
-  { id: "oneforall", contentType: "skill", displayName: "ワン・フォー・オール", kanaSequence: ["ワ", "ン", "フォ", "ー", "オ", "ー", "ル"], zh: "我為人人（One For All）", speakText: "ワンフォーオール", castSpeakText: "ワンフォーオール！", castSubtitle: "ワン・フォー・オール", tags: ["招式", "片仮名"] },
-  { id: "gumgum", contentType: "skill", displayName: "ゴムゴムのピストル", kanaSequence: ["ゴ", "ム", "ゴ", "ム", "の", "ピ", "ス", "ト", "ル"], zh: "橡膠橡膠手槍", speakText: "ゴムゴムのピストル", castSpeakText: "ゴムゴムのピストル！", castSubtitle: "ゴムゴムのピストル", tags: ["招式", "長詞"] },
-  { id: "gearsecond", contentType: "skill", displayName: "ギア・セカンド", kanaSequence: ["ギ", "ア", "セ", "カ", "ン", "ド"], zh: "二檔", speakText: "ギアセカンド", castSpeakText: "ギアセカンド！", castSubtitle: "ギア・セカンド", tags: ["招式"] },
-  { id: "blackflash", contentType: "skill", displayName: "黒閃", kanaSequence: ["こ", "く", "せ", "ん"], kanji: "黒閃", zh: "黑閃", speakText: "こくせん", castSpeakText: "こくせん！", castSubtitle: "黒閃", tags: ["招式"] },
-  { id: "hollowpurple", contentType: "skill", displayName: "虚式茈", kanaSequence: ["きょ", "し", "き", "む", "ら", "さ", "き"], kanji: "虚式茈", zh: "虛式茈", speakText: "きょしきむらさき", castSpeakText: "きょしきむらさき！", castSubtitle: "虚式茈", tags: ["招式", "拗音"] },
-  { id: "infinitevoid", contentType: "skill", displayName: "無量空処", kanaSequence: ["む", "りょ", "う", "く", "う", "しょ"], kanji: "無量空処", zh: "無量空處", speakText: "むりょうくうしょ", castSpeakText: "むりょうくうしょ！", castSubtitle: "無量空処", tags: ["招式", "拗音"] },
-
   // —— 日常・N5 詞彙 ——
   { id: "arigatou", contentType: "vocab", displayName: "ありがとう", kanaSequence: ["あ", "り", "が", "と", "う"], zh: "謝謝", speakText: "ありがとう", tags: ["日常", "入門"] },
   { id: "ohayou", contentType: "vocab", displayName: "おはよう", kanaSequence: ["お", "は", "よ", "う"], zh: "早安", speakText: "おはよう", tags: ["日常", "入門"] },

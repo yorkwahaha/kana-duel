@@ -1,11 +1,11 @@
 /* global self, caches, Response */
 // Change VERSION whenever shell files change; activation waits for old tabs to close.
-const VERSION = "20261130-3";
+const VERSION = "20261202-1";
 const PREFIX = "kana-duel-";
 const SHELL_CACHE = `${PREFIX}${VERSION}-shell`;
 const MEDIA_CACHE = `${PREFIX}${VERSION}-media`;
 const scopeUrl = new URL(self.registration.scope);
-const scriptVersion = "2026113003";
+const scriptVersion = "2026120201";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "assets/cover.png", "assets/icons/icon-192.png", "assets/icons/icon-512.png",
   "assets/audio/questions/manifest.json", `styles.css?v=${scriptVersion}`, `special-vfx.css?v=${scriptVersion}`,
   ...["questions-data", "questions-expansion-data", "game-content", "game-learning", "game-audio", "game-vfx", "online", "game", "game-online", "pwa"].map((name) => `${name}.js?v=${scriptVersion}`),
