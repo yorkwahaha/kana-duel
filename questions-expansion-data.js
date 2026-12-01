@@ -1,5 +1,5 @@
 /**
- * 題庫整理與擴充：保留實用詞，移除較冷門角色／招式，總數整理為 380 題。
+ * 正式題庫包含 342 題日語詞彙。
  * 正式題目語音依 id 由 assets/audio/questions/manifest.json 對應。
  */
 (() => {
@@ -19,7 +19,6 @@
     ["animals", "動物"],
     ["description", "形容與感受"],
     ["loanword", "外來語／片假名"],
-    ["anime", "動漫"],
     ["fantasy_battle", "奇幻與戰鬥"],
   ].map(([value, label]) => ({ value, label }));
 
@@ -130,9 +129,7 @@
   const base = (target.KANA_QUESTIONS || [])
     .map((question) => ({
       ...question,
-      category: question.contentType === "character" || question.contentType === "skill"
-        ? "anime"
-        : categoryById.get(question.id) || "daily",
+      category: categoryById.get(question.id) || "daily",
     }));
 
   target.KANA_CATEGORY_OPTIONS = CATEGORY_OPTIONS;

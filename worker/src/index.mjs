@@ -11,6 +11,7 @@ import {
   createRoomState,
   joinRoom,
   leaveRoom,
+  migrateRetiredQuestions,
   nextTimedEffectAt,
   publicRoomState,
   roomExpired,
@@ -79,6 +80,7 @@ export class RoomObject extends DurableObject {
     this.room = null;
     this.initialized = ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get("room")) || null;
+      if (migrateRetiredQuestions(this.room)) await this.save();
     });
   }
 

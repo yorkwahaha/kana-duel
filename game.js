@@ -7,7 +7,7 @@
 /* global diamonds, ensureAudioCtx, ensureBlockLayers, fxThemeOf */
 /* global battleModeIntroLabel, battleModeLabel, isChineseRaceBattle, isListenBattle, keepBattleBgmAlive, playAttackBolt, playBlockActivate */
 /* global playCastBurst, playHitSfx, playSfx, playSpecialAftermath */
-/* global preloadBattleBgm, preloadBattleSfx, prefersReducedMotion, questionPromptTitle, readBattleOptsFromUi, speakQuestionAudio */
+/* global cachedQuestionAudioIds, preloadBattleBgm, preloadBattleSfx, prefersReducedMotion, questionPromptTitle, readBattleOptsFromUi, speakQuestionAudio */
 /* global selectBattleQuestions, romajiSequence, setSfxDuck, setTtsStatus, shakeBattle, showCombo, shuffle */
 /* global spawnBlockParry, spawnHitBurst, speakGoogleTts, startBattleBgm, stopBattleBgm */
 /* global startCharacterSelectBgm, stopCharacterSelectBgm */
@@ -941,7 +941,7 @@ function practiceSpeakSegment() {
   if (busy || !q) return;
   const segs = practiceSegments(q);
   if (!segs.length) {
-    speakQuestionAudio(q);
+    playPracticeCue();
     return;
   }
   const s = segs[practiceSegIndex];
@@ -955,13 +955,44 @@ function currentQ() { return QUESTIONS[qi]; }
 let practiceKind = "listen";
 let practiceDailyDate = "";
 let practiceOpenedAt = 0;
-function startPractice(options = {}) {
+let practiceCachedAudio = null;
+let practiceCueReady = false;
+let practiceAudioRequest = 0;
+function updatePracticeCue(message = "", failed = false) {
+  $("practice-audio-status").textContent = message;
+  $("btn-submit").disabled = !practiceCueReady;
+  $("btn-practice-skip").textContent = practiceCueReady ? "略過" : "換題（不計分）";
+  $("btn-listen").textContent = failed ? "重試語音" : "再聽";
+  $("btn-practice-zh").classList.toggle("hidden", !failed || practiceCueReady);
+}
+function usePracticeText(message) {
+  practiceAudioRequest++;
+  practiceCueReady = true;
+  $("q-title").textContent = currentQ().zh;
+  updatePracticeCue(message);
+}
+async function playPracticeCue() {
+  const q = currentQ();
+  if (busy || !q || results[qi]) return;
+  const epoch = practiceEpoch, request = ++practiceAudioRequest;
+  if (window.KanaLearning?.settings().voice === 0) {
+    updatePracticeCue("題目語音已靜音，可以看中文作答或換題。", true);
+    return;
+  }
+  updatePracticeCue(practiceCueReady ? "" : "播放題目中…");
+  const played = await speakQuestionAudio(q).catch(() => false);
+  if (request !== practiceAudioRequest || epoch !== practiceEpoch || results[qi]) return;
+  if (played) practiceCueReady = true;
+  updatePracticeCue(played ? "" : "題目語音未能播放，可以重試或換題。", !played);
+}
+async function startPractice(options = {}) {
   gameMode = "practice";
   if (!ALL_QUESTIONS.length) {
     setResultScreen("題庫尚未就緒", "請重新載入後再試。");
     return;
   }
-  practiceEpoch += 1;
+  const epoch = ++practiceEpoch;
+  $("screen-practice").removeAttribute("aria-busy");
   cancelAllDrags();
   // 從大題庫抽一輪，避免一次上百題
   practiceKind = options.kind || "listen";
@@ -970,8 +1001,22 @@ function startPractice(options = {}) {
   learning?.beginSession();
   const ids = practiceKind === "daily" ? learning?.dailyIds(practiceDailyDate)
     : practiceKind === "review" ? learning?.dueIds() : null;
+  let cached = null;
+  if (!navigator.onLine && practiceKind !== "zh") {
+    busy = true;
+    QUESTIONS = [];
+    hideReward();
+    showScreen("practice");
+    $("screen-practice").setAttribute("aria-busy", "true");
+    $("q-title").textContent = "正在確認離線語音…";
+    cached = await cachedQuestionAudioIds();
+  }
+  if (epoch !== practiceEpoch || gameMode !== "practice") return;
+  $("screen-practice").removeAttribute("aria-busy");
+  practiceCachedAudio = cached;
+  const available = cached?.size ? ALL_QUESTIONS.filter(q => cached.has(q.id)) : ALL_QUESTIONS;
   QUESTIONS = ids ? ids.map((id) => ALL_QUESTIONS.find((q) => q.id === id)).filter(Boolean).slice(0, PRACTICE_ROUND_SIZE)
-    : shuffle(ALL_QUESTIONS).slice(0, Math.min(PRACTICE_ROUND_SIZE, ALL_QUESTIONS.length));
+    : shuffle(available.length ? available : ALL_QUESTIONS).slice(0, PRACTICE_ROUND_SIZE);
   if (!QUESTIONS.length) { setResultScreen("今天的複習已完成", "目前沒有到期錯題，明天再來。"); return; }
   qi = 0; results = QUESTIONS.map(() => null); everMissed = QUESTIONS.map(() => false); busy = false;
   hideReward(); showScreen("practice"); loadPracticeQuestion(true);
@@ -1004,10 +1049,16 @@ async function loadPracticeQuestion(autoSpeak) {
   $("reward-tag").className = "tag" + (q.rewardMode === "cast_skill" ? " cast" : "");
   $("avatar-img").src = q.image;
   updatePracticeListenUi(q);
-  if (autoSpeak && practiceKind !== "zh") await speakQuestionAudio(q);
+  practiceCueReady = practiceKind === "zh";
+  if (!practiceCueReady && practiceCachedAudio && !practiceCachedAudio.has(q.id) && !navigator.onLine) {
+    usePracticeText("這題尚無離線語音，請看中文拼出假名。");
+  } else {
+    updatePracticeCue();
+    if (autoSpeak && !practiceCueReady) await playPracticeCue();
+  }
 }
 async function practiceSubmit() {
-  if (busy) return;
+  if (busy || !practiceCueReady) return;
   const q = currentQ(), b = boards.practice;
   if (!q || results[qi] === "ok") return;
   if (b.slots.some((v) => !v)) { b.setFeedback("還有空格。", "bad"); return; }
@@ -1115,7 +1166,9 @@ function practiceNext() {
     const ok = results.filter((r) => r === "ok").length;
     const perfect = results.filter((r, i) => r === "ok" && !everMissed[i]).length;
     if (practiceKind === "daily" && ok === QUESTIONS.length && QUESTIONS.length === 10) window.KanaLearning?.completeDaily(practiceDailyDate);
-    setResultScreen("練習結束", `答對 ${ok} / ${QUESTIONS.length} · 一次過關 ${perfect} 題`);
+    const unheard = results.filter(r => r === "unheard").length;
+    const summary = `答對 ${ok} / ${QUESTIONS.length - unheard} · 一次過關 ${perfect} 題`;
+    setResultScreen("練習結束", unheard ? `${summary} · ${unheard} 題未播放，不計分` : summary);
     playSfx("fanfare", 0.4); return;
   }
   qi++;
@@ -1872,6 +1925,9 @@ function resultMarkup(text) {
   return colorizePlayerTags(text || "—");
 }
 function setResultScreen(title, summary, withBattleStats, customRows = "", battleWinner) {
+  const result = $("screen-result");
+  result.classList.toggle("solo-result", gameMode === "practice");
+  result.setAttribute("aria-label", gameMode === "practice" ? "練習結果" : "對戰結果");
   document.querySelectorAll(".btn-again-home").forEach((button) => {
     button.textContent = gameMode === "practice" ? "回首頁" : gameMode === "online" ? "離開對戰" : "回到角色選擇";
   });
@@ -2574,7 +2630,7 @@ async function enterMode(mode) {
       readyP1 = false; readyP2 = false;
       charFocus = { 1: 0, 2: CHARACTERS.length > 1 ? 1 : 0 };
       showScreen("chars"); renderCharGrid();
-    } else startPractice();
+    } else await startPractice();
   })();
   try { await modeEntry; }
   finally {
@@ -2718,16 +2774,20 @@ document.querySelectorAll(".btn-again").forEach((btn) => {
   });
 });
 
-bindTap($("portrait"), () => { if (!busy && currentQ()) speakQuestionAudio(currentQ()); });
-bindTap($("btn-listen"), () => { if (!busy && currentQ()) speakQuestionAudio(currentQ()); });
+bindTap($("portrait"), playPracticeCue);
+bindTap($("btn-listen"), playPracticeCue);
+bindTap($("btn-practice-zh"), () => usePracticeText("請看中文拼出假名。"));
 bindTap($("btn-listen-seg"), () => practiceSpeakSegment());
 bindTap($("btn-clear"), () => boards.practice.clearAll());
 bindTap($("btn-submit"), () => practiceSubmit());
 bindTap($("btn-practice-skip"), () => {
   if (busy || !currentQ() || results[qi]) return;
   stopTts();
-  everMissed[qi] = true; results[qi] = "skip";
-  window.KanaLearning?.recordAttempt(currentQ().id, false);
+  if (practiceCueReady) {
+    everMissed[qi] = true;
+    results[qi] = "skip";
+    window.KanaLearning?.recordAttempt(currentQ().id, false);
+  } else results[qi] = "unheard";
   practiceNext();
 });
 bindTap($("btn-next"), () => practiceNext());

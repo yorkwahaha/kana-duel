@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2026113003" />
-  <link rel="stylesheet" href="special-vfx.css?v=2026113003" />
+  <link rel="stylesheet" href="styles.css?v=2026120201" />
+  <link rel="stylesheet" href="special-vfx.css?v=2026120201" />
 </head>
 <body>
   <div class="combo-float" id="combo-float"></div>
@@ -273,9 +273,11 @@
             <div class="slots" id="slots"></div>
             <div class="pool" id="pool"></div>
             <div class="feedback" id="feedback" role="status" aria-live="polite" aria-atomic="true"></div>
+            <p id="practice-audio-status" role="status"></p>
             <div class="actions">
               <button class="btn btn-ghost btn-sm" id="btn-clear" type="button">清空</button>
               <button class="btn btn-soft btn-sm" id="btn-listen" type="button">再聽</button>
+              <button class="btn btn-soft btn-sm hidden" id="btn-practice-zh" type="button">看中文作答</button>
               <button class="btn btn-soft btn-sm hidden" id="btn-listen-seg" type="button" title="長詞分段重聽，點一次播一段">分段聽</button>
               <div class="spacer"></div>
               <button class="btn btn-primary btn-sm" id="btn-submit" type="button">提交</button>
@@ -394,7 +396,7 @@
       </div>
     </section>
 
-    <!-- RESULT · 兩端各自正向（練習時底端亦可讀） -->
+    <!-- 同機對戰在桌面兩端各顯示一份結算 -->
     <section class="screen hidden" id="screen-result" aria-label="對戰結果">
       <div class="result-face p2">
         <div class="card result-card" tabindex="-1">
@@ -475,15 +477,15 @@
     <p id="guide-copy" class="guide-copy" aria-live="polite"></p>
     <div class="row"><button id="guide-prev" type="button" class="btn btn-ghost">上一步</button><button id="guide-next" type="button" class="btn btn-primary">下一步</button></div>
   </dialog>
-  <script defer src="questions-data.js?v=2026113003"></script>
-  <script defer src="questions-expansion-data.js?v=2026113003"></script>
-  <script defer src="game-content.js?v=2026113003"></script>
-  <script defer src="game-learning.js?v=2026113003"></script>
-  <script defer src="game-audio.js?v=2026113003"></script>
-  <script defer src="game-vfx.js?v=2026113003"></script>
-  <script defer src="online.js?v=2026113003"></script>
-  <script defer src="game.js?v=2026113003"></script>
-  <script defer src="game-online.js?v=2026113003"></script>
-  <script defer src="pwa.js?v=2026113003"></script>
+  <script defer src="questions-data.js?v=2026120201"></script>
+  <script defer src="questions-expansion-data.js?v=2026120201"></script>
+  <script defer src="game-content.js?v=2026120201"></script>
+  <script defer src="game-learning.js?v=2026120201"></script>
+  <script defer src="game-audio.js?v=2026120201"></script>
+  <script defer src="game-vfx.js?v=2026120201"></script>
+  <script defer src="online.js?v=2026120201"></script>
+  <script defer src="game.js?v=2026120201"></script>
+  <script defer src="game-online.js?v=2026120201"></script>
+  <script defer src="pwa.js?v=2026120201"></script>
 </body>
 </html>
