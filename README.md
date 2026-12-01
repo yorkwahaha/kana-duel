@@ -21,6 +21,13 @@ npm run serve
 
 `npm run serve` 綁定 `127.0.0.1:8001`，並只在本機回應中加入開發 Worker 的 CSP。
 
+執行 `npm test` 與 `npm run lint` 檢查規則和程式。已安裝 Chrome 的 PowerShell 環境可用以下指令執行瀏覽器測試，測試會自行啟動本機網頁。
+
+```powershell
+$env:KANA_BROWSER_CHANNEL = "chrome"
+npm run test:browser
+```
+
 ## 線上雙人
 
 首頁選擇「線上對戰」後，可建立六碼匿名房間或輸入房號加入。房主可設定羅馬字競速、中翻日競速或聽力搶答，以及題庫類別、題目長度、假名種類與干擾項；雙方各自選角並準備後自動開戰。中翻日競速會顯示繁中題意，玩家需依序點選對應假名。

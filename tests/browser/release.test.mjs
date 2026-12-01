@@ -11,7 +11,7 @@ before(async () => {
   server = spawn(process.execPath, ["scripts/serve-local.mjs", "0"], { stdio: ["ignore", "pipe", "inherit"] });
   const [line] = await once(server.stdout, "data");
   url = line.toString().match(/http:\/\/\S+/)[0];
-  browser = await chromium.launch();
+  browser = await chromium.launch({ channel: process.env.KANA_BROWSER_CHANNEL });
 });
 after(async () => { try { await browser?.close(); } finally { server?.kill(); } });
 
